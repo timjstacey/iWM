@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+*.app
+research/**/.build/
+# Ghidra projects
+*.gpr
+*.rep/
+*.lock
+*.lock~
