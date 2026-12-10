@@ -7,3 +7,5 @@ research/**/.build/
 *.rep/
 *.lock
 *.lock~
+/build/
+/logs/

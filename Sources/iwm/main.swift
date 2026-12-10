@@ -1,0 +1,16 @@
+import AppKit
+import ApplicationServices
+
+setvbuf(stdout, nil, _IOLBF, 0)
+
+let arguments = CommandLine.arguments.dropFirst()
+if arguments.contains("--print-trust") {
+    print("axTrusted=\(AXIsProcessTrusted())")
+    exit(0)
+}
+
+let application = NSApplication.shared
+application.setActivationPolicy(.accessory)
+let delegate = AppDelegate(hotkeyCheckEnabled: arguments.contains("--hotkey-check"))
+application.delegate = delegate
+application.run()
