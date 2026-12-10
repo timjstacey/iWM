@@ -11,6 +11,7 @@ if arguments.contains("--print-trust") {
 
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
-let delegate = AppDelegate(hotkeyCheckEnabled: arguments.contains("--hotkey-check"))
+let delegate = AppDelegate(
+    hotkeyCheckEnabled: arguments.contains("--hotkey-check"), stateCheckEnabled: arguments.contains("--state-check"))
 application.delegate = delegate
 application.run()

@@ -1,0 +1,4 @@
+t_ms	src	kind	pid	wid	detail
+52025.521	slsc	space-win-created	0	1279	space=83
+52025.554	slsc	space-win-destroyed	0	1279	space=1
+52025.624	slsc	c1328	0	0	len=12 630000000000000000aaaaaa

@@ -1,0 +1,78 @@
+t_ms	src	kind	pid	wid	detail
+105534.947	slsc	c1512	0	0	len=2865 62706c6973743030db0102030405060708090a0b0c11151718191a1d1e1f205f1012534c4275696c74496e4465766963
+107207.792	cgdisp	reconfig	0	0	display=2 builtin=0 flags=begin
+107207.836	cgdisp	reconfig	0	0	display=1 builtin=1 flags=begin
+107207.850	slsc	c100	0	0	len=4 01000000
+107208.276	slsc	c1327	0	0	len=12 650000000000000000aaaaaa
+107215.193	slsc	c1329	0	0	len=12 650000000000000001aaaaaa
+107215.322	slsc	space-win-created	0	1772	space=101
+107215.339	slsc	space-win-destroyed	0	1772	space=1
+107215.382	slsc	space-win-created	0	105	space=101
+107215.397	slsc	space-win-destroyed	0	105	space=1
+107219.128	slsc	space-win-created	0	2101	space=101
+107219.137	slsc	space-win-destroyed	0	2101	space=1
+107219.150	slsc	win-moved	0	1772	
+107219.162	slsc	win-moved	0	105	
+107219.174	slsc	win-moved	0	2101	
+107219.597	slsc	c101	0	0	len=8 f976efa475000000
+107235.128	nsapp	screen-params	0	0	screens=2
+107235.349	cgdisp	reconfig	0	0	display=2 builtin=0 flags=moved,setMode,add,enabled,shape
+107235.400	cgdisp	reconfig	0	0	display=1 builtin=1 flags=shape
+107235.525	slsc	c1327	0	0	len=12 660000000000000000aaaaaa
+107236.156	slsc	c1327	0	0	len=12 670000000000000000aaaaaa
+107325.263	slsc	win-resized	0	1821	
+107325.268	slsc	win-resized	0	2170	
+107325.272	slsc	win-resized	0	539	
+107325.277	slsc	win-resized	0	540	
+107325.281	slsc	win-resized	0	547	
+107325.285	slsc	win-resized	0	538	
+107325.289	slsc	win-moved	0	2101	
+107325.294	slsc	win-resized	0	2101	
+107325.363	slsc	win-resized	0	1271	
+107325.367	slsc	win-resized	0	1270	
+107325.371	slsc	win-resized	0	1269	
+107325.375	slsc	win-resized	0	1308	
+107325.379	slsc	win-resized	0	2099	
+107325.383	slsc	win-resized	0	557	
+107325.387	slsc	win-resized	0	556	
+107337.463	ax	moved	1683	105	
+107396.877	slsc	win-resized	0	65	
+107396.883	slsc	win-resized	0	2102	
+107396.889	slsc	win-resized	0	1279	
+107396.985	slsc	win-resized	0	1884	
+107396.992	slsc	win-resized	0	527	
+107396.996	slsc	win-resized	0	2098	
+107397.001	slsc	win-resized	0	526	
+107397.072	slsc	win-resized	0	107	
+107397.077	slsc	win-moved	0	105	
+107397.082	slsc	win-resized	0	105	
+107397.277	ax	moved	49549	2101	
+107397.374	ax	moved	93730	1772	
+107553.280	nsapp	screen-params	0	0	screens=2
+107565.624	ax	resized	1683	105	
+107696.519	slsc	win-resized	0	1308	
+107696.540	slsc	win-moved	0	1772	
+107696.554	slsc	win-resized	0	1772	
+107696.607	slsc	win-resized	0	2099	
+107696.620	slsc	win-resized	0	557	
+107696.633	slsc	win-resized	0	556	
+107696.650	slsc	win-resized	0	1271	
+107696.663	slsc	win-resized	0	1270	
+107696.680	slsc	win-resized	0	1269	
+107696.697	slsc	win-resized	0	65	
+107696.711	slsc	win-resized	0	2102	
+107696.724	slsc	win-resized	0	1279	
+107696.789	slsc	win-resized	0	1884	
+107696.802	slsc	win-resized	0	527	
+107696.815	slsc	win-resized	0	2098	
+107696.827	slsc	win-resized	0	526	
+107697.171	slsc	win-resized	0	1821	
+107697.240	slsc	win-resized	0	538	
+107697.282	slsc	win-resized	0	2170	
+107697.298	slsc	win-resized	0	539	
+107697.311	slsc	win-resized	0	540	
+107697.326	slsc	win-resized	0	547	
+107697.338	slsc	win-resized	0	2101	
+107697.351	slsc	win-resized	0	1772	
+107698.911	slsc	win-resized	0	107	
+107698.928	slsc	win-resized	0	105	

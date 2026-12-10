@@ -9,6 +9,6 @@ let package = Package(
         .target(name: "IWMCore"),
         // Platform glue: AppKit, AX, Carbon, SkyLight. Checked by hand runs.
         .executableTarget(name: "iwm", dependencies: ["IWMCore"]),
-        .testTarget(name: "IWMCoreTests", dependencies: ["IWMCore"]),
+        .testTarget(name: "IWMCoreTests", dependencies: ["IWMCore"], resources: [.copy("Fixtures")]),
     ]
 )

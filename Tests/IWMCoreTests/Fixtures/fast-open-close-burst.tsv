@@ -1,0 +1,87 @@
+t_ms	src	kind	pid	wid	detail
+78703.917	ax	focused	49540	1942	
+78780.297	slsc	space-win-created	0	1942	space=1
+78780.407	ax	main	49540	1942	
+78780.510	ax	created	49540	0	nowid
+78783.038	axinfo	created	49540	0	-/- nozoom ""
+78783.301	ax	destroyed	49540	0	nowid
+79089.575	slsc	space-win-destroyed	0	1942	space=1
+79090.304	slsc	win-closed	0	1942	
+79501.534	ax	focused	49540	1943	
+79568.800	slsc	space-win-created	0	1943	space=1
+79568.895	ax	main	49540	1943	
+79568.977	ax	created	49540	0	nowid
+79570.976	axinfo	created	49540	0	-/- nozoom ""
+79589.729	ax	destroyed	49540	0	nowid
+79873.075	slsc	space-win-destroyed	0	1943	space=1
+79873.681	slsc	win-closed	0	1943	
+80284.750	ax	focused	49540	1944	
+80359.861	slsc	space-win-created	0	1944	space=1
+80359.959	ax	main	49540	1944	
+80360.039	ax	created	49540	0	nowid
+80361.912	axinfo	created	49540	0	-/- nozoom ""
+80362.127	ax	destroyed	49540	0	nowid
+80676.092	slsc	space-win-destroyed	0	1944	space=1
+80676.745	slsc	win-closed	0	1944	
+81086.302	ax	focused	49540	1945	
+81151.322	slsc	space-win-created	0	1945	space=1
+81151.415	ax	main	49540	0	nowid
+81153.268	ax	created	49540	0	nowid
+81153.348	axinfo	created	49540	0	-/- nozoom ""
+81153.574	ax	destroyed	49540	0	nowid
+81458.382	slsc	space-win-destroyed	0	1945	space=1
+81459.279	slsc	win-closed	0	1945	
+81869.761	ax	focused	49540	1946	
+81936.224	slsc	space-win-created	0	1946	space=1
+81936.278	ax	main	49540	1946	
+81936.323	ax	created	49540	1946	
+81957.836	axinfo	created	49540	1946	-/- nozoom ""
+81958.091	ax	destroyed	49540	0	nowid
+82240.839	slsc	space-win-destroyed	0	1946	space=1
+82241.439	slsc	win-closed	0	1946	
+83258.526	ax	focused	49540	1947	
+83884.049	slsc	space-win-created	0	1947	space=1
+83884.100	slsc	space-win-created	0	1948	space=1
+83884.126	slsc	space-win-created	0	1949	space=1
+83884.152	slsc	space-win-created	0	1950	space=1
+83884.697	ax	main	49540	1947	
+83884.947	ax	created	49540	1947	
+83885.302	axinfo	created	49540	1947	AXWindow/AXStandardWindow zoom "Untitled 5"
+83885.327	ax	focused	49540	1948	
+83885.775	ax	main	49540	1948	
+83885.883	ax	created	49540	1948	
+83886.160	ax	focused	49540	1949	
+83886.165	axinfo	created	49540	1948	AXWindow/AXStandardWindow zoom "Untitled 6"
+83886.492	ax	main	49540	1949	
+83886.568	ax	created	49540	1949	
+83886.886	axinfo	created	49540	1949	AXWindow/AXStandardWindow zoom "Untitled 7"
+83886.907	ax	focused	49540	1950	
+83887.212	ax	main	49540	1950	
+83887.339	ax	created	49540	1950	
+83887.676	axinfo	created	49540	1950	AXWindow/AXStandardWindow zoom "Untitled 8"
+83887.699	ax	focused	49540	1951	
+83923.193	slsc	space-win-created	0	1951	space=1
+83923.276	ax	main	49540	1951	
+83923.393	ax	created	49540	1951	
+83923.704	axinfo	created	49540	1951	AXWindow/AXStandardWindow zoom "Untitled 9"
+84970.995	ax	focused	49540	1950	
+84974.943	ax	main	49540	1950	
+85039.522	ax	destroyed	49540	0	nowid
+85046.060	ax	focused	49540	1949	
+85046.118	ax	main	49540	1949	
+85065.926	ax	destroyed	49540	0	nowid
+85098.967	ax	destroyed	49540	0	nowid
+85135.380	ax	focused	49540	0	nowid
+85165.695	ax	main	49540	0	nowid
+85165.780	ax	destroyed	49540	0	nowid
+85166.081	ax	destroyed	49540	0	nowid
+85454.474	slsc	space-win-destroyed	0	1947	space=1
+85460.449	slsc	win-closed	0	1951	
+85460.465	slsc	space-win-destroyed	0	1951	space=1
+85460.502	slsc	win-closed	0	1948	
+85460.516	slsc	space-win-destroyed	0	1948	space=1
+85462.165	slsc	win-closed	0	1950	
+85462.177	slsc	space-win-destroyed	0	1950	space=1
+85462.188	slsc	win-closed	0	1949	
+85462.198	slsc	space-win-destroyed	0	1949	space=1
+85463.099	slsc	win-closed	0	1947	

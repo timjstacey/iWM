@@ -1,0 +1,17 @@
+t_ms	src	kind	pid	wid	detail
+1971.692	slsc	space-win-created	0	1958	space=1
+1971.905	ax	created	49540	1958	
+1972.192	axinfo	created	49540	1958	AXWindow/AXStandardWindow zoom "Untitled 3"
+37887.389	slsc	win-moved	0	1958	
+37922.174	slsc	win-moved	0	1958	
+37953.459	slsc	win-moved	0	1958	
+37988.048	slsc	win-moved	0	1958	
+38000.237	ax	moved	49540	1958	
+38019.744	slsc	win-moved	0	1958	
+38089.098	ax	moved	49540	1958	
+38252.585	slsc	c1327	0	0	len=12 5c0000000000000000aaaaaa
+38262.086	slsc	space-win-destroyed	0	1958	space=1
+38540.010	slsc	c1329	0	0	len=12 530000000000000001aaaaaa
+38540.107	slsc	c1329	0	0	len=12 010000000000000000aaaaaa
+38540.299	slsc	c1328	0	0	len=12 5c0000000000000000aaaaaa
+38540.513	slsc	space-win-created	0	1958	space=83

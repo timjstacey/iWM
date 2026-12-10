@@ -9,6 +9,8 @@ import IWMCore
     private var handler: EventHandlerRef?
     private var hotKeys: [EventHotKeyRef] = []
     private var bindingsByID: [UInt32: Binding] = [:]
+    private var actionsByID: [UInt32: () -> Void] = [:]
+    private var nextActionID: UInt32 = 1000
 
     /// Registers `bindings`, skipping reserved chords and repeats of a chord.
     func register(_ bindings: [Binding]) {
@@ -26,15 +28,26 @@ import IWMCore
         }
     }
 
+    /// Registers a chord that is not an `Action` binding (the guided checks); runs `onPress` on press.
+    func registerChord(_ chord: KeyChord, onPress: @escaping () -> Void) {
+        guard installHandler() else { return }
+        let id = nextActionID
+        guard registerHotKey(chord, id: id) else { return }
+        nextActionID += 1
+        actionsByID[id] = onPress
+    }
+
     func unregisterAll() {
         for hotKey in hotKeys { UnregisterEventHotKey(hotKey) }
         hotKeys.removeAll()
         bindingsByID.removeAll()
+        actionsByID.removeAll()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
     }
 
     fileprivate func handlePress(id: UInt32) {
+        if let action = actionsByID[id] { return action() }
         guard let binding = bindingsByID[id] else { return }
         onPress?(binding)
     }
@@ -51,17 +64,22 @@ import IWMCore
     }
 
     private func registerHotKey(_ binding: Binding, id: UInt32) {
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            UInt32(binding.chord.key), Self.carbonModifiers(binding.chord.modifiers),
-            EventHotKeyID(signature: Self.signature, id: id), GetEventDispatcherTarget(), 0, &ref)
-        guard status == noErr, let ref else {
-            log("hotkey failed: \(binding.chord) → \(binding.action) (OSStatus \(status))")
-            return
-        }
-        hotKeys.append(ref)
+        guard registerHotKey(binding.chord, id: id) else { return }
         bindingsByID[id] = binding
         log("hotkey registered: \(binding.chord) → \(binding.action)")
+    }
+
+    private func registerHotKey(_ chord: KeyChord, id: UInt32) -> Bool {
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(chord.key), Self.carbonModifiers(chord.modifiers),
+            EventHotKeyID(signature: Self.signature, id: id), GetEventDispatcherTarget(), 0, &ref)
+        guard status == noErr, let ref else {
+            log("hotkey failed: \(chord) (OSStatus \(status))")
+            return false
+        }
+        hotKeys.append(ref)
+        return true
     }
 
     private static func carbonModifiers(_ modifiers: Modifiers) -> UInt32 {

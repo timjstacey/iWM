@@ -12,20 +12,33 @@ struct HotkeyPress {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotkeyCheckEnabled: Bool
+    private let stateCheckEnabled: Bool
+    private var stateCheck: StateCheck?
     private let hotkeys = HotkeyCenter()
     private let hud = Hud()
     private var hotkeyCheck: HotkeyCheck?
     private var statusItem: NSStatusItem?
     private var trusted = false
     private var paused = false
+    private let tracker: Tracker
+    private let skyLightMissing: [String]
 
     private let trustItem = NSMenuItem()
     private let settingsItem = NSMenuItem()
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
 
-    init(hotkeyCheckEnabled: Bool) {
+    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
+        self.stateCheckEnabled = stateCheckEnabled
+        switch SkyLight.load() {
+        case .loaded(let skyLight):
+            tracker = Tracker(skyLight: skyLight)
+            skyLightMissing = []
+        case .missing(let names):
+            tracker = Tracker(skyLight: nil)
+            skyLightMissing = names
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -35,12 +48,14 @@ struct HotkeyPress {
         log("iwm \(version) (\(build)) pid \(ProcessInfo.processInfo.processIdentifier)")
         trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         log("axTrusted=\(trusted)")
+        if !skyLightMissing.isEmpty { log("SkyLight missing: \(skyLightMissing.joined(separator: ", "))") }
 
         setUpStatusItem()
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
         hotkeys.register(Bindings.defaults)
         startHotkeyCheck()
+        startTrackerIfTrusted()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -80,12 +95,18 @@ struct HotkeyPress {
         lastHotkeyItem.isEnabled = false
 
         menu.addItem(trustItem)
+        if !skyLightMissing.isEmpty { menu.addItem(makeMissingSkyLightItem()) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(pauseItem)
         menu.addItem(makeItem("Dump state", #selector(dumpState)))
+        menu.addItem(makeItem("Hide state dump", #selector(hideDump)))
         menu.addItem(lastHotkeyItem)
         if hotkeyCheckEnabled { menu.addItem(makeItem("Skip check step", #selector(skipCheckStep))) }
+        if stateCheckEnabled {
+            menu.addItem(makeItem("Next check step", #selector(nextStateStep)))
+            menu.addItem(makeItem("Mark mismatch", #selector(markStateMismatch)))
+        }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit iWM", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
@@ -95,6 +116,12 @@ struct HotkeyPress {
     private func makeItem(_ title: String, _ action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
+        return item
+    }
+
+    private func makeMissingSkyLightItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "SkyLight missing: \(skyLightMissing.joined(separator: ", "))", action: nil, keyEquivalent: "")
+        item.isEnabled = false
         return item
     }
 
@@ -110,7 +137,21 @@ struct HotkeyPress {
     }
 
     @objc private func dumpState() {
-        log("dump state: nothing tracked yet")
+        let text = tracker.isStarted ? tracker.dump() : "Tracker not started: Accessibility not granted"
+        log("dump state\n\(text)")
+        hud.showDump(text.isEmpty ? "Nothing tracked" : text)
+    }
+
+    @objc private func hideDump() {
+        hud.hideDump()
+    }
+
+    @objc private func nextStateStep() {
+        stateCheck?.advance()
+    }
+
+    @objc private func markStateMismatch() {
+        stateCheck?.markMismatch()
     }
 
     @objc private func skipCheckStep() {
@@ -137,11 +178,27 @@ struct HotkeyPress {
             trusted = now
         }
         updateTrustItems()
+        startTrackerIfTrusted()
     }
 
     private func updateTrustItems() {
         trustItem.title = trusted ? "Accessibility: granted" : "Accessibility: not granted"
         settingsItem.isHidden = trusted
+    }
+
+    private func startTrackerIfTrusted() {
+        guard trusted else { return }
+        tracker.start()
+        startStateCheck()
+    }
+
+    private func startStateCheck() {
+        guard stateCheckEnabled, stateCheck == nil else { return }
+        let check = StateCheck(hud: hud) { [tracker] in tracker.dump() }
+        stateCheck = check
+        hotkeys.registerChord(StateCheck.advanceChord) { check.advance() }
+        hotkeys.registerChord(StateCheck.mismatchChord) { check.markMismatch() }
+        check.start()
     }
 
     // MARK: Hotkeys

@@ -31,6 +31,7 @@ scripts/make-app.sh         # release build → build/iWM.app, signed with "iWM 
 scripts/run.sh                  # launch build/iWM.app; logs to logs/iwm-<time>.log
 scripts/run.sh --print-trust    # print whether iWM has the Accessibility grant, then exit
 scripts/run.sh --hotkey-check   # guided check that iWM's hotkeys fire in each app
+scripts/run.sh --state-check    # guided check that "Dump state" matches the screen (phase 09)
 ```
 
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps

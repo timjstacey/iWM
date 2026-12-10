@@ -1,0 +1,120 @@
+import AppKit
+import IWMCore
+
+/// Guided hand check of the Registry: the user drives, each step is shown and spoken, and each press of
+/// the advance key shows the state dump to compare with the screen.
+@MainActor final class StateCheck {
+    private struct Step {
+        let spoken: String
+        let panel: String
+    }
+
+    /// Hyper+N advances, Hyper+M marks a mismatch. Neither is a binding default or a reserved chord.
+    static let advanceChord = KeyChord(0x2D, .hyper)
+    static let mismatchChord = KeyChord(0x2E, .hyper)
+
+    private static let steps: [Step] = [
+        Step(
+            spoken: "Setup. Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper N.",
+            panel: "Setup: Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper+N for the first dump."),
+        Step(
+            spoken: "Open a new kitty window, then press Hyper N.",
+            panel: "Open a new kitty window (Cmd+N in kitty), then press Hyper+N."),
+        Step(
+            spoken: "Close that kitty window, then press Hyper N.",
+            panel: "Close that kitty window, then press Hyper+N."),
+        Step(
+            spoken: "Open a new Brave window, then press Hyper N.",
+            panel: "Open a new Brave window (Cmd+N), then press Hyper+N."),
+        Step(
+            spoken: "Hold the new Brave window's title bar, press Meh Right arrow, release, then press Hyper N.",
+            panel: "Hold the new Brave window's title bar and press Meh+→ (or Meh+2), release. Then press Hyper+N."),
+        Step(
+            spoken: "Switch Spaces with Meh 1 to 9 on each display and back, then press Hyper N.",
+            panel: "Switch Spaces with Meh+1–9 on each display and back, then press Hyper+N."),
+        Step(
+            spoken: "In VS Code open the Open dialog and leave it open, then press Hyper N.",
+            panel: "In VS Code open a dialog: File ▸ Open… (Cmd+O). Leave it open, press Hyper+N."),
+        Step(
+            spoken: "Close the dialog. Open the VS Code About window, then press Hyper N.",
+            panel: "Close the dialog. Open VS Code's About window (Code ▸ About Visual Studio Code), press Hyper+N."),
+        Step(
+            spoken: "Close the About window. Minimise a VS Code window, then press Hyper N.",
+            panel: "Close the About window. Minimise a VS Code window (Cmd+M), press Hyper+N."),
+        Step(
+            spoken: "Restore it from the Dock, then press Hyper N.",
+            panel: "Restore it from the Dock, press Hyper+N."),
+        Step(
+            spoken: "Quit kitty, then press Hyper N.",
+            panel: "Quit kitty (Cmd+Q), press Hyper+N."),
+        Step(
+            spoken: "Done. Quit iWM from the menu bar.",
+            panel: "Done. Relaunch kitty if you like. Quit iWM from the menu bar."),
+    ]
+
+    private let hud: Hud
+    private let dump: () -> String
+    private let speaker = Speaker()
+    private var index = 0
+    private var isShowingDump = false
+
+    init(hud: Hud, dump: @escaping () -> String) {
+        self.hud = hud
+        self.dump = dump
+    }
+
+    func start() {
+        log("state-check started: \(Self.steps.count) steps, advance \(Self.advanceChord), mismatch \(Self.mismatchChord)")
+        showInstruction()
+    }
+
+    /// From an instruction: log and show the dump. From a dump: go to the next instruction.
+    func advance() {
+        guard isShowingDump else { return showDump() }
+        guard index < Self.steps.count - 1 else { return }
+        index += 1
+        isShowingDump = false
+        hud.hideDump()
+        showInstruction()
+    }
+
+    func markMismatch() {
+        log("state-check MISMATCH at step \(index)")
+        speaker.speak("Mismatch noted")
+    }
+
+    private func showInstruction() {
+        let step = Self.steps[index]
+        hud.showStep("Step \(index)/\(Self.steps.count - 1)\n\(step.panel)\n\nHyper+M marks a mismatch")
+        speaker.speak(step.spoken)
+    }
+
+    private func showDump() {
+        guard index < Self.steps.count - 1 else { return }
+        let text = dump()
+        log("state-check step \(index) done")
+        log("state-check dump\n\(text)")
+        isShowingDump = true
+        hud.hideStep()
+        hud.showDump(text.isEmpty ? "Nothing tracked" : text)
+        speaker.speak("Dump shown. Compare with the screen. Press Hyper N for the next step.")
+    }
+}
+
+/// Speaks with `say`; a new line cuts off the previous one.
+@MainActor final class Speaker {
+    private var process: Process?
+
+    func speak(_ text: String) {
+        if let previous = process, previous.isRunning { previous.terminate() }
+        let next = Process()
+        next.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        next.arguments = [text]
+        do {
+            try next.run()
+            process = next
+        } catch {
+            log("say failed: \(error)")
+        }
+    }
+}
