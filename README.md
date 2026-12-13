@@ -5,7 +5,7 @@ each display holds one horizontal strip of columns, and keyboard shortcuts move 
 along it. It runs with SIP on and needs only the Accessibility permission.
 
 Status: skeleton (menu-bar app and hotkeys; no tiling yet). Plan and progress:
-`docs/plan/niri-tiler.md`.
+`docs/plans/niri-tiler.md`.
 
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
