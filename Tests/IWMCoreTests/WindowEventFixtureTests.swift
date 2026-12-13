@@ -5,19 +5,19 @@ import IWMCore
 // Replays excerpts of the 05 recordings (research/05-events/results) through Registry and Settle.
 // Expected values come from the recordings: see the comment above each suite.
 
-private let displayOfSpace: [UInt64: String] = [
+let displayOfSpace: [UInt64: String] = [
     1: laptopUUID, 83: laptopUUID, 72: dellUUID, 68: dellUUID, 101: dellUUID,
 ]
 
 /// Laptop Spaces 1, 83 and Dell Spaces 72, 68, each display on its first Space.
-private let recordedTopology = [
+let recordedTopology = [
     DisplaySpaces(display: laptopUUID, current: 1, spaces: [1, 83]),
     DisplaySpaces(display: dellUUID, current: 72, spaces: [72, 68]),
 ]
 /// After the unplug the Dell's Space 68 sits on the laptop and Space 72 is gone (manual: laptop 2 -> 3 Spaces).
-private let mergedTopology = [DisplaySpaces(display: laptopUUID, current: 1, spaces: [1, 83, 68])]
+let mergedTopology = [DisplaySpaces(display: laptopUUID, current: 1, spaces: [1, 83, 68])]
 /// After the replug the Dell has Spaces 101 (current, c1329 at 107215) and 68.
-private let replugTopology = [
+let replugTopology = [
     DisplaySpaces(display: laptopUUID, current: 1, spaces: [1, 83]),
     DisplaySpaces(display: dellUUID, current: 101, spaces: [101, 68]),
 ]
@@ -36,7 +36,7 @@ private func run(_ registry: inout Registry, _ events: [TimedEvent]) -> [LoggedI
 
 private func intents(_ log: [LoggedIntent]) -> [LayoutIntent] { log.map(\.intent) }
 
-private func fixtureEvents(_ name: String) throws -> [TimedEvent] {
+func fixtureEvents(_ name: String) throws -> [TimedEvent] {
     replay(try loadFixture(name), displayOfSpace: displayOfSpace)
 }
 

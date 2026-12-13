@@ -92,6 +92,17 @@ public struct Strip: Equatable, Sendable {
         return true
     }
 
+    /// New column at the right end; the focus index stays (an empty strip focuses it). False if
+    /// already present.
+    @discardableResult
+    public mutating func append(_ window: WindowID, in viewport: Viewport) -> Bool {
+        guard !contains(window) else { return false }
+        columns.append(Column(windows: [window]))
+        focusedIndex = focusedIndex ?? 0
+        settle(in: viewport)
+        return true
+    }
+
     /// Removes the window's column. False if absent.
     @discardableResult
     public mutating func remove(_ window: WindowID, in viewport: Viewport) -> Bool {

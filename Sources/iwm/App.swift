@@ -31,13 +31,15 @@ struct HotkeyPress {
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
 
-    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool) {
+    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
         tilingEnabled = !hotkeyCheckEnabled && !stateCheckEnabled
         if stateCheckEnabled {
             guidedCheck = ("state-check", StateCheck.stateSteps)
         } else if tileCheckEnabled {
             guidedCheck = ("tile-check", StateCheck.tileSteps)
+        } else if displayCheckEnabled {
+            guidedCheck = ("display-check", StateCheck.displaySteps)
         } else {
             guidedCheck = nil
         }

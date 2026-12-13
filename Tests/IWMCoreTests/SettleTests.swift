@@ -17,7 +17,8 @@ private func close(_ a: Double?, _ b: Double) -> Bool {
         let s = Settle()
         #expect(s.quiet == 0.3)
         #expect(s.cap == 1.5)
-        #expect(s.beganCap == 3.0)
+        #expect(s.beganCap == 6.0)
+        #expect(s.hardCap == 10.0)
         #expect(s.transitionCap == 1.5)
     }
 
@@ -89,14 +90,14 @@ private func close(_ a: Double?, _ b: Double) -> Bool {
     @Test func beganAloneSettlesUntilTheBeganCap() {
         let s = settle([(10.0, .displayReconfigurationBegan)])
         #expect(s.displaysSettling(at: 10.5))
-        #expect(s.displaysSettling(at: 12.9))
-        #expect(!s.displaysSettling(at: 13.1))
+        #expect(s.displaysSettling(at: 15.9))
+        #expect(!s.displaysSettling(at: 16.1))
     }
 
     @Test func beganCapCountsFromTheLastSignal() {
         let s = settle([(10.0, .displayReconfigurationBegan), (11.0, .displayReconfigurationBegan)])
-        #expect(s.displaysSettling(at: 13.9))
-        #expect(!s.displaysSettling(at: 14.1))
+        #expect(s.displaysSettling(at: 16.9))
+        #expect(!s.displaysSettling(at: 17.1))
     }
 
     @Test func endSettlesAfterTheQuietPeriod() {
@@ -135,8 +136,8 @@ private func close(_ a: Double?, _ b: Double) -> Bool {
             (10.2, .displayReconfigurationBegan),
         ])
         #expect(s.displaysSettling(at: 10.6))
-        #expect(s.displaysSettling(at: 12.9))
-        #expect(!s.displaysSettling(at: 13.3))
+        #expect(s.displaysSettling(at: 16.1))
+        #expect(!s.displaysSettling(at: 16.3))
     }
 
     @Test func endAfterTheLaterBeganSettlesAgain() {
@@ -234,9 +235,9 @@ private func close(_ a: Double?, _ b: Double) -> Bool {
 
     @Test func beganOnlyChangeIsTakenAfterTheBeganCap() {
         var s = settle([(10.0, .displayReconfigurationBegan)])
-        let taken9 = s.takeSettledDisplayChange(at: 12.9)
+        let taken9 = s.takeSettledDisplayChange(at: 15.9)
         #expect(!taken9)
-        let taken10 = s.takeSettledDisplayChange(at: 13.1)
+        let taken10 = s.takeSettledDisplayChange(at: 16.1)
         #expect(taken10)
     }
 
@@ -244,5 +245,115 @@ private func close(_ a: Double?, _ b: Double) -> Bool {
         var s = settle([(10.0, .moved(1, frame: nil))])
         let taken11 = s.takeSettledDisplayChange(at: 11)
         #expect(!taken11)
+    }
+}
+
+private func disagreeing(_ events: [(Double, WindowEvent)]) -> Settle {
+    var s = settle(events)
+    s.recordDisplaysAgree(false)
+    return s
+}
+
+@Suite struct SettleDisagreeTests {
+    @Test func disagreementKeepsSettlingPastTheNormalDeadline() {
+        let s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        #expect(s.displaysSettling(at: 10.5))
+        #expect(s.displaysSettling(at: 19.9))
+    }
+
+    @Test func disagreementEndsAtTheHardCapFromTheFirstSignal() {
+        let s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        #expect(!s.displaysSettling(at: 20.1))
+    }
+
+    @Test func laterSignalsDoNotMoveTheHardCap() {
+        let s = disagreeing([
+            (10.0, .displayReconfigurationBegan), (14.0, .displayReconfigurationBegan),
+            (18.0, .displayReconfigurationEnded),
+        ])
+        #expect(s.displaysSettling(at: 19.9))
+        #expect(!s.displaysSettling(at: 20.1))
+    }
+
+    @Test func agreeingAgainSettlesAtTheNormalDeadline() {
+        var s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        s.recordDisplaysAgree(true)
+        #expect(s.displaysSettling(at: 10.2))
+        #expect(!s.displaysSettling(at: 10.4))
+    }
+
+    @Test func agreeingAgainAfterTheDeadlineSettlesAtOnce() {
+        var s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        s.recordDisplaysAgree(true)
+        #expect(!s.displaysSettling(at: 12.0))
+    }
+
+    @Test func agreeingAfterTheDeadlineLetsTheChangeBeTaken() {
+        var s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        let early = s.takeSettledDisplayChange(at: 12.0)
+        #expect(!early)
+        s.recordDisplaysAgree(true)
+        let taken = s.takeSettledDisplayChange(at: 12.0)
+        #expect(taken)
+    }
+
+    @Test func nextCheckPollsEveryQuarterSecondWhileDisagreeing() {
+        let s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        #expect(close(s.nextCheck(at: 10.5), 10.75))
+        #expect(close(s.nextCheck(at: 15.0), 15.25))
+    }
+
+    @Test func nextCheckIsLimitedByTheHardCap() {
+        let s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        #expect(close(s.nextCheck(at: 19.9), 20.0))
+    }
+
+    @Test func takeWaitsForTheHardCapWhileDisagreeing() {
+        var s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        let early = s.takeSettledDisplayChange(at: 15.0)
+        #expect(!early)
+        let late = s.takeSettledDisplayChange(at: 20.1)
+        #expect(late)
+        let again = s.takeSettledDisplayChange(at: 20.2)
+        #expect(!again)
+    }
+
+    @Test func hardCapRestartsWithTheNextChange() {
+        var s = disagreeing([(10.0, .displayReconfigurationEnded)])
+        _ = s.takeSettledDisplayChange(at: 20.1)
+        s.record(.displayReconfigurationEnded, at: 30.0)
+        s.recordDisplaysAgree(false)
+        #expect(s.displaysSettling(at: 39.9))
+        #expect(!s.displaysSettling(at: 40.1))
+    }
+
+    @Test func agreementWithNoPendingChangeChangesNothing() {
+        var s = Settle()
+        s.recordDisplaysAgree(false)
+        #expect(!s.displaysSettling(at: 0))
+        #expect(s.nextCheck(at: 0) == nil)
+        let taken = s.takeSettledDisplayChange(at: 100)
+        #expect(!taken)
+    }
+
+    @Test func disagreementAfterATakeDoesNotResurrectTheChange() {
+        var s = settle([(10.0, .displayReconfigurationEnded)])
+        _ = s.takeSettledDisplayChange(at: 10.5)
+        s.recordDisplaysAgree(false)
+        #expect(!s.displaysSettling(at: 10.6))
+        let taken = s.takeSettledDisplayChange(at: 11)
+        #expect(!taken)
+    }
+
+    @Test func aBeganOnlyReplugOf3point8SecondsIsNotTakenAt3point2Seconds() {
+        var s = settle([(0.0, .displayReconfigurationBegan)])
+        let early = s.takeSettledDisplayChange(at: 3.2)
+        #expect(!early)
+        s.record(.displayReconfigurationBegan, at: 3.6)
+        s.record(.displayReconfigurationEnded, at: 3.82)
+        let beforeQuiet = s.takeSettledDisplayChange(at: 3.9)
+        #expect(!beforeQuiet)
+        let settled = s.takeSettledDisplayChange(at: 4.3)
+        #expect(settled)
     }
 }

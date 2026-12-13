@@ -15,15 +15,28 @@ public struct Workspaces: Equatable, Sendable {
     private var viewports: [String: Viewport] = [:]
     private var strips: [SpaceKey: Strip] = [:]
     private var active: [String: UInt64] = [:]
+    private var pending: [SpaceKey: [PendingWindow]] = [:]
+
+    /// A window queued for a Space whose display has no viewport yet.
+    private struct PendingWindow: Equatable, Sendable {
+        var window: WindowID
+        var isAppend: Bool
+    }
 
     public init() {}
 
-    /// Stores the viewport and refits that display's strips.
+    /// Stores the viewport, refits that display's strips and applies the windows queued for it.
     public mutating func setViewport(_ viewport: Viewport, for display: String) {
         viewports[display] = viewport
         for key in strips.keys where key.display == display {
             strips[key]?.fit(in: viewport)
         }
+        applyPending(on: display)
+    }
+
+    /// Windows queued per Space while its display has no viewport, in the order they will apply.
+    public var pendingWindows: [SpaceKey: [WindowID]] {
+        pending.mapValues { $0.map(\.window) }
     }
 
     /// Creates the Space's strip on first sight; other strips are untouched.
@@ -49,12 +62,26 @@ public struct Workspaces: Equatable, Sendable {
     }
 
     /// Inserts into the Space's strip (created on first sight). False if the display has no
-    /// viewport or the window is already in any strip.
+    /// viewport (the window is queued for it) or the window is already in any strip.
     @discardableResult
     public mutating func insert(_ window: WindowID, into key: SpaceKey) -> Bool {
-        guard let viewport = viewports[key.display], space(of: window) == nil else { return false }
+        guard space(of: window) == nil else { return false }
+        guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: false, into: key) }
+        dequeue(window)
         var strip = strips[key] ?? Strip()
         strip.insert(window, in: viewport)
+        strips[key] = strip
+        return true
+    }
+
+    /// As `insert`, but at the right end of the strip, leaving its focus alone.
+    @discardableResult
+    public mutating func append(_ window: WindowID, into key: SpaceKey) -> Bool {
+        guard space(of: window) == nil else { return false }
+        guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: true, into: key) }
+        dequeue(window)
+        var strip = strips[key] ?? Strip()
+        strip.append(window, in: viewport)
         strips[key] = strip
         return true
     }
@@ -62,6 +89,7 @@ public struct Workspaces: Equatable, Sendable {
     /// Removes the window from whichever strip holds it and returns that Space.
     @discardableResult
     public mutating func remove(_ window: WindowID) -> SpaceKey? {
+        dequeue(window)
         guard let key = space(of: window), let viewport = viewports[key.display] else { return nil }
         strips[key]?.remove(window, in: viewport)
         return key
@@ -98,13 +126,54 @@ public struct Workspaces: Equatable, Sendable {
     @discardableResult
     public mutating func removeSpace(_ key: SpaceKey) -> [WindowID] {
         let windows = strips.removeValue(forKey: key)?.windows ?? []
+        pending[key] = nil
         if active[key.display] == key.space { active[key.display] = nil }
         return windows
     }
 
+    /// Drops the display's viewport, active Space and strips; returns their windows (strips in
+    /// ascending Space order, then strip order). Empty for an unknown display.
+    @discardableResult
+    public mutating func removeDisplay(_ display: String) -> [WindowID] {
+        let keys = strips.keys.filter { $0.display == display }.sorted { $0.space < $1.space }
+        var windows = keys.flatMap { strips.removeValue(forKey: $0)?.windows ?? [] }
+        let queued = pending.keys.filter { $0.display == display }.sorted { $0.space < $1.space }
+        windows += queued.flatMap { pending.removeValue(forKey: $0)?.map(\.window) ?? [] }
+        viewports[display] = nil
+        active[display] = nil
+        return windows
+    }
+
+    /// The displays that have a viewport, sorted.
+    public var displays: [String] { viewports.keys.sorted() }
+
     public func layout(on display: String) -> Layout? {
         guard let (key, viewport) = activeKey(on: display), let strip = strips[key] else { return nil }
         return Solver.solve(strip, in: viewport)
+    }
+
+    /// Queues the window for a Space without a viewport, moving it if it was queued elsewhere. Always false.
+    private mutating func enqueue(_ window: WindowID, isAppend: Bool, into key: SpaceKey) -> Bool {
+        dequeue(window)
+        pending[key, default: []].append(PendingWindow(window: window, isAppend: isAppend))
+        return false
+    }
+
+    private mutating func dequeue(_ window: WindowID) {
+        for key in pending.keys {
+            pending[key]?.removeAll { $0.window == window }
+            if pending[key]?.isEmpty == true { pending[key] = nil }
+        }
+    }
+
+    private mutating func applyPending(on display: String) {
+        let keys = pending.keys.filter { $0.display == display }
+        for key in keys {
+            let queued = pending.removeValue(forKey: key) ?? []
+            for item in queued {
+                if item.isAppend { append(item.window, into: key) } else { insert(item.window, into: key) }
+            }
+        }
     }
 
     private func activeKey(on display: String) -> (SpaceKey, Viewport)? {

@@ -14,7 +14,7 @@ extension NSScreen {
 }
 
 /// A display as the Controller lays out on it, in global top-left coordinates.
-struct DisplayInfo {
+struct DisplayInfo: Equatable {
     let uuid: String
     let geom: DisplayGeom
     /// The visible frame: menu bar and Dock excluded.

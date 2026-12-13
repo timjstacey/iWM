@@ -27,6 +27,21 @@ import IWMCore
     private var isPaused = false
     private var wantsPause = false
     private var isAdopted = false
+    /// A display signal came and `displaysChanged` has not: queued writes were cancelled and flushes wait.
+    private var isDisplayChangeOpen = false
+    /// A display change `displaysChanged` saw that no flush has applied yet.
+    private var pendingDisplayChange: DisplayChange?
+    /// A signal saw a display set that differs from `displays`, even if it is back to equal by Settle
+    /// (a display that left and returned moved the parked windows).
+    private var sawDisplaySetChange = false
+    /// The `.park` entries of `written` from before a display change cleared it, for `unparkLeavers`
+    /// in the flush that applies the change.
+    private var parkedBeforeChange: [WindowID: Target] = [:]
+    /// A flush after stale results cleared the cache, so the windows they left behind are written.
+    private var staleFlushTask: Task<Void, Never>?
+    /// Stale write results since the last summary line.
+    private var staleCount = 0
+    private var staleTask: Task<Void, Never>?
     /// iWM's own focus change; AX echoes of an earlier one are ignored briefly.
     private var ownFocus: (wid: WindowID, until: Double)?
     /// A focus change that came while intents were buffered; applied after the flush.
@@ -36,6 +51,8 @@ import IWMCore
     private var echoTask: Task<Void, Never>?
 
     private static let focusEchoWindow = 0.3
+    /// How long a flush held by an open display change waits before it looks again.
+    private static let displayChangeRecheck = 0.1
     private static let quiet = IntentBuffer().quiet
     private static let cap = IntentBuffer().cap
     /// Start-up windows trickle in as each app's observer comes up, so adoption waits longer.
@@ -73,8 +90,8 @@ import IWMCore
         guard isStarted, !isPaused else { return }
         // Buffered intents: the scheduled flush applies the focus (flushing now would split the batch).
         guard buffer.isEmpty else { pendingFocus = wid; return }
-        // Settle open: the held flush reschedules itself and applies it once quiet.
-        guard tracker.nextQuietCheck(at: Self.now) == nil else {
+        // Settle or a display change open: the held flush reschedules itself and applies it once quiet.
+        guard !isDisplayChangeOpen, tracker.nextQuietCheck(at: Self.now) == nil else {
             pendingFocus = wid
             return flush()
         }
@@ -105,12 +122,48 @@ import IWMCore
         }
     }
 
-    /// Displays settled after a change: new viewports, and every active strip is written again.
+    /// Any display signal, before Settle says the change is over: ops still queued ran against
+    /// the old geometry, so they are cancelled, and flushes wait for `displaysChanged`.
+    func displaysChanging() {
+        guard isStarted else { return }
+        // Paused: the restore writes and their retries must still run.
+        if !isPaused { writer.cancelAll() }
+        isDisplayChangeOpen = true
+        if DisplayInfo.current() != displays { sawDisplaySetChange = true }
+    }
+
+    /// Displays settled after a change: new viewports, gone displays dropped, and every active
+    /// strip written again. Windows that change strip go to the right end of the target strip.
     func displaysChanged() {
+        isDisplayChangeOpen = false
         guard isStarted, !isPaused else { return }
+        let before = pendingDisplayChange?.before ?? workspaces
+        let old = displays
         readDisplays()
-        written.removeAll()
+        let topology = Set(tracker.registry.displays.map(\.display))
+        let current = Set(displays.map(\.uuid))
+        for uuid in Set(old.map(\.uuid)).union(workspaces.displays).subtracting(current).sorted() {
+            guard !topology.contains(uuid) else {
+                log("display \(uuid) missing from NSScreen but in SkyLight topology: kept")
+                continue
+            }
+            dropDisplay(uuid)
+        }
+        let isSetChanged = old != displays || sawDisplaySetChange
+        let isChanged = isSetChanged || pendingDisplayChange?.isChanged == true
+        sawDisplaySetChange = false
+        if isSetChanged {
+            parkedBeforeChange.merge(written.filter { if case .park = $0.value { return true } else { return false } }) { _, new in new }
+            written.removeAll()
+        }
+        pendingDisplayChange = DisplayChange(before: before, isChanged: isChanged)
         flush(force: true)
+    }
+
+    private func dropDisplay(_ uuid: String) {
+        let windows = workspaces.removeDisplay(uuid)
+        parkedAt = parkedAt.filter { $0.value.display != uuid }
+        log("display \(uuid) gone: \(windows.count) windows leave its strips")
     }
 
     // MARK: From the menu and hotkeys
@@ -141,6 +194,7 @@ import IWMCore
     func pause() {
         guard isStarted, !isPaused else { return }
         flushTask?.cancel()
+        pendingDisplayChange = nil
         isPaused = true
         restoreParked()
         log("controller paused")
@@ -152,6 +206,7 @@ import IWMCore
         isPaused = false
         workspaces = Workspaces()
         written.removeAll()
+        parkedBeforeChange = [:]
         readDisplays()
         buffer = Self.adoptionBuffer
         isAdopted = false
@@ -170,12 +225,15 @@ import IWMCore
 
     /// The active strip of each display, columns in order, for the state dump.
     func dumpStrips(displayNames: [String: String]) -> String {
-        var lines = ["Strips"]
+        var lines = ["Strips", "  workspaces displays: \(workspaces.displays.map { displayNames[$0] ?? $0 }.joined(separator: ", "))"]
         for display in displays {
             guard let space = workspaces.activeSpace(on: display.uuid) else { continue }
             let key = SpaceKey(display: display.uuid, space: space)
             lines.append("  \(displayNames[display.uuid] ?? display.uuid) Space \(space)")
             lines += columnLines(key: key, layout: workspaces.layout(on: display.uuid))
+        }
+        for (key, windows) in workspaces.pendingWindows.sorted(by: { ($0.key.display, $0.key.space) < ($1.key.display, $1.key.space) }) {
+            lines.append("  pending \(displayNames[key.display] ?? key.display) Space \(key.space): \(windows.map { String($0.raw) }.joined(separator: " "))")
         }
         return lines.joined(separator: "\n")
     }
@@ -194,12 +252,21 @@ import IWMCore
         }
     }
 
-    /// Nets and applies the buffer, then writes. Held (and re-checked later) while Settle says a
-    /// Space transition or display change is open. `force` writes even when nothing is buffered.
+    /// The strips before a display change was applied, for ordering the windows that change strip.
+    private struct DisplayChange {
+        let before: Workspaces
+        let isChanged: Bool
+    }
+
+    /// Nets and applies the buffer, then writes. Held (and re-checked later) while a display change
+    /// is open or Settle says a Space transition is. `force` writes even when nothing is buffered.
+    /// The flush that applies a pending display change appends the windows that moved.
     private func flush(force: Bool = false) {
-        guard isStarted, !isPaused, !buffer.isEmpty || pendingFocus != nil || pendingAction != nil || force
+        guard isStarted, !isPaused,
+            !buffer.isEmpty || pendingFocus != nil || pendingAction != nil || pendingDisplayChange != nil || force
         else { return }
-        if let next = tracker.nextQuietCheck(at: Self.now) {
+        let next = isDisplayChangeOpen ? Self.now + Self.displayChangeRecheck : tracker.nextQuietCheck(at: Self.now)
+        if let next {
             flushTask?.cancel()
             flushTask = Task {
                 try? await Task.sleep(for: .seconds(max(0.01, next - Self.now)))
@@ -209,7 +276,17 @@ import IWMCore
             return
         }
         let batch = buffer.take()
-        var intents = IntentBuffer.coalesce(batch, placement: { workspaces.space(of: $0) }, pid: { pids[$0] })
+        let displayChange = pendingDisplayChange
+        pendingDisplayChange = nil
+        // After a display change the windows of a gone display are placed by the strips from before it.
+        // Windows `setViewport` took from the queue while the displays were read are in live strips only.
+        dequeueRemoved(in: batch)
+        let before = displayChange?.before
+        let current = workspaces
+        var intents = IntentBuffer.coalesce(
+            batch, placement: { wid in before.map { $0.space(of: wid) ?? current.space(of: wid) } ?? current.space(of: wid) },
+            pid: { pids[$0] })
+        if let displayChange { intents = appendingMoves(intents, before: displayChange.before) }
         let isAdopting = !isAdopted && intents.contains { if case .insert = $0 { return true } else { return false } }
         if isAdopting { intents = adoptionOrdered(intents) }
         workspaces.apply(intents)
@@ -220,6 +297,7 @@ import IWMCore
         }
         forgetWindowsOutsideStrips()
         let ops = write()
+        if let displayChange { log("display change: \(displayChange.isChanged ? "changed" : "unchanged") \(displays.map(\.uuid)), \(ops) ops") }
         if !batch.isEmpty { log("flush: \(batch.count) buffered -> \(intents.count) intents, \(ops) ops \(intents)") }
         if let action = pendingAction {
             pendingAction = nil
@@ -227,10 +305,28 @@ import IWMCore
         }
     }
 
+    /// A queued window has no strip, so a buffered remove of it would net to nothing: dequeue it here.
+    private func dequeueRemoved(in batch: [LayoutIntent]) {
+        let pending = Set(workspaces.pendingWindows.values.joined())
+        for intent in batch {
+            switch intent {
+            case .remove(let wid), .replace(let wid, _): if pending.contains(wid) { workspaces.remove(wid) }
+            default: break
+            }
+        }
+    }
+
+    private func appendingMoves(_ intents: [LayoutIntent], before: Workspaces) -> [LayoutIntent] {
+        IntentBuffer.appendingMoves(
+            intents, placement: { before.space(of: $0) },
+            index: { wid in before.space(of: wid).flatMap { before.strip($0)?.windows.firstIndex(of: wid) } },
+            isConnected: { uuid in displays.contains { $0.uuid == uuid } })
+    }
+
     private func recordPids(_ intents: [LayoutIntent]) {
         for intent in intents {
             switch intent {
-            case .insert(let wid, _), .remove(let wid): recordPid(wid)
+            case .insert(let wid, _), .append(let wid, _), .remove(let wid): recordPid(wid)
             case .replace(let old, let new): recordPid(old); recordPid(new)
             case .setActiveSpace, .removeSpace: break
             }
@@ -244,14 +340,16 @@ import IWMCore
     /// A parked window that left every strip is put back on screen before it is forgotten. A closed
     /// window has no element and is skipped.
     private func unparkLeavers() {
-        for (wid, target) in written.sorted(by: { $0.key < $1.key }) where workspaces.space(of: wid) == nil {
+        let candidates = parkedBeforeChange.merging(written) { _, new in new }
+        parkedBeforeChange = [:]
+        for (wid, target) in candidates.sorted(by: { $0.key < $1.key }) where workspaces.space(of: wid) == nil {
             guard case .park(_, let size) = target, let at = parkedAt[wid], tracker.element(of: wid) != nil,
                 let display = displays.first(where: { $0.uuid == at.display })
             else { continue }
             let origins = restoreOrigins([wid: ParkedWindow(size: size, side: at.side)], viewport: display.viewport)
             guard let origin = origins[wid] else { continue }
             log("unpark \(wid.raw) \(label(of: wid)): left the strip")
-            submit([.park(wid, origin: origin, size: nil)])
+            submit([.park(wid, origin: origin, size: nil)], isRestore: true)
         }
     }
 
@@ -379,8 +477,8 @@ import IWMCore
 
     private static let defaultBand: CGFloat = 52
 
-    /// Groups the ops by app and queues them; a window without an element is skipped and left out of the cache.
-    private func submit(_ ops: [WindowOp]) {
+    /// Groups the ops by app and queues them (`isRestore`: they survive a display change's cancel); a window without an element is skipped and left out of the cache.
+    private func submit(_ ops: [WindowOp], isRestore: Bool = false) {
         var byPid: [Int32: [WriteJob]] = [:]
         for op in ops {
             guard let element = tracker.element(of: op.window), let pid = pids[op.window] ?? tracker.registry.windows[op.window]?.pid
@@ -389,7 +487,7 @@ import IWMCore
                 written[op.window] = nil
                 continue
             }
-            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: probing(op)))
+            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: probing(op), isRestore: isRestore))
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
     }
@@ -410,6 +508,7 @@ import IWMCore
 
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
+        guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         if let error = result.error {
             written[wid] = nil
             probes[wid] = nil
@@ -423,6 +522,36 @@ import IWMCore
         switch result.op {
         case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed, isHit: result.isHit)
         case .park(_, let origin, _): learnBand(wid, asked: origin, landed: landed)
+        }
+    }
+
+    /// A result from before a display change says nothing about where the window is now. Only the
+    /// newest job's clears the cache: an older one must not clear what a newer write recorded.
+    private func dropStale(_ wid: WindowID, isNewest: Bool) {
+        if isNewest {
+            written[wid] = nil
+            probes[wid] = nil
+            scheduleStaleFlush()
+        }
+        staleCount += 1
+        guard staleTask == nil else { return }
+        staleTask = Task {
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            log("stale write results dropped: \(staleCount)")
+            staleCount = 0
+            staleTask = nil
+        }
+    }
+
+    /// One forced flush for any number of stale results; it holds while a display change is open.
+    private func scheduleStaleFlush() {
+        guard staleFlushTask == nil else { return }
+        staleFlushTask = Task {
+            try? await Task.sleep(for: .seconds(0.02))
+            staleFlushTask = nil
+            guard !Task.isCancelled else { return }
+            flush(force: true)
         }
     }
 
@@ -481,7 +610,7 @@ import IWMCore
         for display in displays {
             guard let windows = parked[display.uuid] else { continue }
             let origins = restoreOrigins(windows, viewport: display.viewport)
-            submit(origins.sorted { $0.key < $1.key }.map { .park($0.key, origin: $0.value, size: nil) })
+            submit(origins.sorted { $0.key < $1.key }.map { .park($0.key, origin: $0.value, size: nil) }, isRestore: true)
         }
         written.removeAll()
     }

@@ -17,6 +17,8 @@ import IWMCore
     private var windows: [WindowID: TrackedWindow] = [:]
     private var titleTasks: [WindowID: Task<Void, Never>] = [:]
     private var settleTask: Task<Void, Never>?
+    private var displaysDisagree = false
+    private var disagreeLogged = false
     private var missLogged: Set<WindowID> = []
     private var unreadLogged: Set<WindowID> = []
     private var subscribed: Set<WindowID> = []
@@ -328,8 +330,20 @@ import IWMCore
     // MARK: Displays
 
     private func displaySignal(_ event: WindowEvent) {
+        controller?.displaysChanging()
         feed(event)
         checkSettled()
+    }
+
+    /// Tells Settle whether SkyLight's display list matches AppKit's; always true without SkyLight.
+    private func recordDisplaysAgreement() {
+        let skyLightUUIDs = skyLight?.topology().map { Set($0.map(\.display)) }
+        let screenUUIDs = Set(NSScreen.screens.compactMap(\.displayUUID))
+        displaysDisagree = skyLightUUIDs.map { $0 != screenUUIDs } ?? false
+        settle.recordDisplaysAgree(!displaysDisagree)
+        guard displaysDisagree, !disagreeLogged else { return }
+        disagreeLogged = true
+        log("displays disagree: skylight \(skyLightUUIDs.map { $0.sorted() } ?? []) nsscreen \(screenUUIDs.sorted())")
     }
 
     /// Re-reads everything after a display change once Settle says it is over; otherwise waits for it.
@@ -337,6 +351,7 @@ import IWMCore
         settleTask?.cancel()
         settleTask = nil
         let now = ProcessInfo.processInfo.systemUptime
+        recordDisplaysAgreement()
         if settle.takeSettledDisplayChange(at: now) { return resyncAfterDisplayChange() }
         guard let next = settle.nextCheck(at: now) else { return }
         settleTask = Task {
@@ -347,7 +362,11 @@ import IWMCore
     }
 
     private func resyncAfterDisplayChange() {
+        if displaysDisagree { log("displays still disagree after \(Int(settle.hardCap)) s: settling anyway") }
+        displaysDisagree = false
+        disagreeLogged = false
         log("displays settled")
+        defer { controller?.displaysChanged() }
         refreshTopology()
         guard let skyLight else { return }
         for record in registry.windows.values.sorted(by: { $0.id < $1.id }) {
@@ -356,7 +375,6 @@ import IWMCore
             describe(record.id)
         }
         attachWindowsOnCurrentSpaces()
-        controller?.displaysChanged()
     }
 
     // MARK: Events

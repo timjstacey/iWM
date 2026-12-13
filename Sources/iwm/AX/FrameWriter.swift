@@ -14,6 +14,10 @@ struct WriteJob: Sendable {
     let op: WindowOp
     /// Stamped by `FrameWriter.submit`; a delayed retry is dropped once a newer job for the window exists.
     var generation: UInt64 = 0
+    /// Stamped by `FrameWriter.submit`; a job from an older epoch than the writer's is skipped.
+    var epoch: UInt64 = 0
+    /// Puts a window back on screen: survives `cancelAll` and its result is never stale.
+    var isRestore = false
 }
 
 extension WindowOp {
@@ -32,6 +36,36 @@ struct WriteResult: Sendable {
     let isHit: Bool
     /// The first AX error of the write; nil when it went through.
     let error: AXError?
+    /// Cancelled before it ran, or from an older epoch than the writer's: its outcome says nothing
+    /// about where the window is now.
+    var isStale = false
+    /// The job's generation, from `FrameWriter.submit`.
+    var generation: UInt64 = 0
+    /// No newer job for the window had been submitted when the result came back; set on the main actor.
+    var isNewest = true
+
+    /// A job skipped because its epoch is over.
+    static func cancelled(_ job: WriteJob) -> WriteResult {
+        WriteResult(wid: job.op.window, op: job.op, landed: nil, isHit: false, error: nil, isStale: true, generation: job.generation)
+    }
+}
+
+/// The writer's epoch, read on the apps' queues and bumped on the main actor.
+private final class Epoch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64 = 0
+
+    var current: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func bump() {
+        lock.lock()
+        value += 1
+        lock.unlock()
+    }
 }
 
 /// Writes window frames over AX, one serial queue per pid, so a hung app never blocks the main
@@ -43,8 +77,10 @@ struct WriteResult: Sendable {
         var isSlow = false
         /// The newest submitted generation per window. Touched only on `queue`.
         var latest: [WindowID: UInt64] = [:]
+        let epoch: Epoch
 
-        init(pid: Int32) {
+        init(pid: Int32, epoch: Epoch) {
+            self.epoch = epoch
             queue = DispatchQueue(label: "iwm.ax.\(pid)")
         }
     }
@@ -53,25 +89,46 @@ struct WriteResult: Sendable {
 
     private var queues: [Int32: AppQueue] = [:]
     private var generation: UInt64 = 0
+    /// The newest submitted generation per window, for telling a stale result from a superseded one.
+    private var newest: [WindowID: UInt64] = [:]
+    private let epoch = Epoch()
 
     nonisolated private static let retryDelay: DispatchTimeInterval = .milliseconds(500)
 
     /// Queues the app's ops, in order: enhanced UI off, the ops, enhanced UI back.
     func submit(_ submitted: [WriteJob], pid: Int32) {
         guard !submitted.isEmpty else { return }
+        let submittedEpoch = epoch.current
         let jobs = submitted.map { job -> WriteJob in
             generation += 1
             var stamped = job
             stamped.generation = generation
+            stamped.epoch = submittedEpoch
+            newest[job.op.window] = generation
             return stamped
         }
+        let restoring = Set(jobs.filter(\.isRestore).map(\.generation))
         let app = appQueue(pid)
         app.queue.async { [weak self] in
             for job in jobs { app.latest[job.op.window] = job.generation }
             Self.run(jobs, pid: pid, app: app, isRetry: false) { result in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.onResult?(result) } }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        var delivered = result
+                        delivered.isStale = result.isStale || (!restoring.contains(result.generation) && submittedEpoch != self.epoch.current)
+                        delivered.isNewest = self.newest[result.wid] == result.generation
+                        self.onResult?(delivered)
+                    }
+                }
             }
         }
+    }
+
+    /// Starts a new epoch (restore jobs excepted): ops queued or waiting to retry from before it are skipped and reported
+    /// as stale, and results already running come back stale.
+    func cancelAll() {
+        epoch.bump()
     }
 
     /// Raises the window, makes it main, sets its app frontmost and activates it; logs if the app
@@ -114,7 +171,7 @@ struct WriteResult: Sendable {
 
     private func appQueue(_ pid: Int32) -> AppQueue {
         if let existing = queues[pid] { return existing }
-        let created = AppQueue(pid: pid)
+        let created = AppQueue(pid: pid, epoch: epoch)
         queues[pid] = created
         return created
     }
@@ -123,8 +180,14 @@ struct WriteResult: Sendable {
 
     /// A `cannotComplete` marks the app slow and the op is retried once, 0.5 s later, on the same queue.
     nonisolated private static func run(
-        _ jobs: [WriteJob], pid: Int32, app: AppQueue, isRetry: Bool, deliver: @escaping @Sendable (WriteResult) -> Void
+        _ submitted: [WriteJob], pid: Int32, app: AppQueue, isRetry: Bool, deliver: @escaping @Sendable (WriteResult) -> Void
     ) {
+        let jobs = submitted.filter { job in
+            let isCurrent = job.isRestore || job.epoch == app.epoch.current
+            if !isCurrent { deliver(.cancelled(job)) }
+            return isCurrent
+        }
+        guard !jobs.isEmpty else { return }
         let application = AXWindow.application(pid)
         let wasEnhanced = AXWindow.enhancedUI(application) == true
         if wasEnhanced { AXWindow.setEnhancedUI(application, false) }
@@ -132,6 +195,7 @@ struct WriteResult: Sendable {
 
         var retries: [WriteJob] = []
         for job in jobs {
+            guard job.isRestore || job.epoch == app.epoch.current else { deliver(.cancelled(job)); continue }
             let result = perform(job, timeout: AXWindow.timeout)
             guard result.error == .cannotComplete, !isRetry else { deliver(result); continue }
             if !app.isSlow { log("app pid \(pid) is slow") }
@@ -168,12 +232,12 @@ struct WriteResult: Sendable {
                 landed = AXWindow.frame(element, timeout: timeout)
             }
             let isHit = landed.map { FramePlan.isHit(asked: rect, got: $0) } ?? false
-            return WriteResult(wid: wid, op: job.op, landed: landed, isHit: isHit, error: error)
+            return WriteResult(wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, generation: job.generation)
         case .park(let wid, let origin, let size):
             let error = attempt(
                 (size.map { size in [{ AXWindow.setSize(element, size, timeout: timeout) }] } ?? [])
                     + [{ AXWindow.setPosition(element, origin, timeout: timeout) }])
-            return WriteResult(wid: wid, op: job.op, landed: AXWindow.frame(element, timeout: timeout), isHit: error == nil, error: error)
+            return WriteResult(wid: wid, op: job.op, landed: AXWindow.frame(element, timeout: timeout), isHit: error == nil, error: error, generation: job.generation)
         }
     }
 

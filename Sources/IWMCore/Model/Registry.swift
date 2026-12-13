@@ -8,6 +8,8 @@ public enum LayoutIntent: Equatable, Sendable {
     case removeSpace(SpaceKey)
     /// `new` takes `old`'s column (a tab handover).
     case replace(WindowID, with: WindowID)
+    /// Like `insert`, but at the right end of the strip, leaving its focus alone.
+    case append(WindowID, into: SpaceKey)
 }
 
 extension Workspaces {
@@ -20,6 +22,7 @@ extension Workspaces {
             case .setActiveSpace(let space, let display): setActiveSpace(space, on: display)
             case .removeSpace(let key): removeSpace(key)
             case .replace(let old, let new): replace(old, with: new)
+            case .append(let window, let key): append(window, into: key)
             }
         }
     }

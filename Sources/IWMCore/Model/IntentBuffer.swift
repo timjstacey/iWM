@@ -54,6 +54,54 @@ extension IntentBuffer {
             + activeSpaces(in: intents) + inserts.map { .insert($0.window, into: $0.key) }
     }
 
+    /// After a display change: windows that move from one strip to another go to the right end of
+    /// the target strip, in their old order. Input is `coalesce`'s output. The appends replace the
+    /// inserts' block (they come first: sources on a connected display before those on a gone one,
+    /// then by source display, source Space, then position in
+    /// that strip; an unknown position sorts last, by window), then the other inserts.
+    public static func appendingMoves(
+        _ intents: [LayoutIntent], placement: (WindowID) -> SpaceKey?, index: (WindowID) -> Int?,
+        isConnected: (String) -> Bool = { _ in true }
+    ) -> [LayoutIntent] {
+        var moves: [(window: WindowID, source: SpaceKey, target: SpaceKey)] = []
+        var inserts: [LayoutIntent] = []
+        var others: [LayoutIntent] = []
+        var blockPosition: Int?
+        for intent in intents {
+            guard case .insert(let window, let target) = intent else {
+                others.append(intent)
+                continue
+            }
+            blockPosition = blockPosition ?? others.count
+            guard let source = placement(window), source != target else {
+                inserts.append(intent)
+                continue
+            }
+            moves.append((window, source, target))
+        }
+        let appends = moves.sorted { sortsBefore($0.window, $0.source, $1.window, $1.source, index: index, isConnected: isConnected) }
+            .map { LayoutIntent.append($0.window, into: $0.target) }
+        others.insert(contentsOf: appends + inserts, at: blockPosition ?? others.count)
+        return others
+    }
+
+    private static func sortsBefore(
+        _ a: WindowID, _ sourceA: SpaceKey, _ b: WindowID, _ sourceB: SpaceKey, index: (WindowID) -> Int?,
+        isConnected: (String) -> Bool
+    ) -> Bool {
+        // Windows of a display that is still connected go before those of a gone display.
+        let connectedA = isConnected(sourceA.display), connectedB = isConnected(sourceB.display)
+        if connectedA != connectedB { return connectedA }
+        if sourceA.display != sourceB.display { return sourceA.display < sourceB.display }
+        if sourceA.space != sourceB.space { return sourceA.space < sourceB.space }
+        switch (index(a), index(b)) {
+        case (let x?, let y?) where x != y: return x < y
+        case (nil, _?): return false
+        case (_?, nil): return true
+        default: return a < b
+        }
+    }
+
     /// A window's net change: where it started and ends, and the index of its last insert.
     private struct Net {
         var start: SpaceKey?
@@ -68,7 +116,7 @@ extension IntentBuffer {
         }
         for (index, intent) in intents.enumerated() {
             switch intent {
-            case .insert(let window, let key):
+            case .insert(let window, let key), .append(let window, let key):
                 var entry = net(window)
                 entry.end = key
                 entry.insertIndex = index

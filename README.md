@@ -33,6 +33,7 @@ scripts/run.sh --print-trust    # print whether iWM has the Accessibility grant,
 scripts/run.sh --hotkey-check   # guided check that iWM's hotkeys fire in each app
 scripts/run.sh --state-check    # guided check that "Dump state" matches the screen (phase 09)
 scripts/run.sh --tile-check     # guided hand run of the tiler on the laptop and the Dell (phase 10)
+scripts/run.sh --display-check  # guided hand run of display unplug/replug (phase 11)
 ```
 
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps
