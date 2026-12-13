@@ -23,6 +23,7 @@ import IWMCore
     private var pids: [WindowID: Int32] = [:]
     /// Windows whose first `setFrame` result has been judged by the first-resize rule.
     private var resizeJudged: Set<WindowID> = []
+    private var widthJudge = WidthJudge()
     private var isStarted = false
     private var isPaused = false
     private var wantsPause = false
@@ -170,7 +171,6 @@ import IWMCore
 
     func perform(_ action: Action) {
         guard isStarted, !isPaused else { return }
-        guard action != .moveColumnLeft else { return log("moveColumnLeft is M2: not implemented") }
         pendingAction = action
         flush()
     }
@@ -179,7 +179,9 @@ import IWMCore
         switch action {
         case .focusColumnLeft: moveFocus { workspaces.focusLeft(on: $0) }
         case .focusColumnRight: moveFocus { workspaces.focusRight(on: $0) }
-        case .moveColumnLeft: break
+        case .moveColumnLeft: changeStrip { workspaces.moveLeft(on: $0) }
+        case .moveColumnRight: changeStrip { workspaces.moveRight(on: $0) }
+        case .toggleMaximizeColumn: changeStrip { workspaces.toggleMaximize(on: $0) }
         }
     }
 
@@ -356,6 +358,7 @@ import IWMCore
     private func forgetWindowsOutsideStrips() {
         unparkLeavers()
         parkedAt = parkedAt.filter { workspaces.space(of: $0.key) != nil }
+        for wid in pids.keys where workspaces.space(of: wid) == nil { widthJudge.forget(wid) }
         pids = pids.filter { workspaces.space(of: $0.key) != nil }
         written = written.filter { workspaces.space(of: $0.key) != nil }
         bands = bands.filter { workspaces.space(of: $0.key) != nil }
@@ -420,6 +423,14 @@ import IWMCore
             let wid = workspaces.strip(SpaceKey(display: display, space: space))?.focusedWindow
         else { return }
         focusWindow(wid)
+    }
+
+    /// Changes the active strip of the display under the focused window and writes. The focused
+    /// window stays, so there is no AX focus call.
+    private func changeStrip(_ change: (String) -> Void) {
+        guard let display = focusedDisplay() else { return }
+        change(display)
+        write()
     }
 
     private func focusedDisplay() -> String? {
@@ -520,7 +531,7 @@ import IWMCore
             return log("write \(wid.raw) \(label(of: wid)): no read-back")
         }
         switch result.op {
-        case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed, isHit: result.isHit)
+        case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed)
         case .park(_, let origin, _): learnBand(wid, asked: origin, landed: landed)
         }
     }
@@ -555,13 +566,42 @@ import IWMCore
         }
     }
 
-    /// First-resize rule: the first miss floats the window; later misses are logged and accepted.
-    private func judge(_ wid: WindowID, asked: CGRect, landed: CGRect, isHit: Bool) {
-        let isFirst = resizeJudged.insert(wid).inserted
-        guard !isHit else { return }
-        guard isFirst else { return log("miss \(wid.raw) \(label(of: wid)): asked \(asked), got \(landed)") }
-        log("float \(wid.raw) \(label(of: wid)): resize refused (asked \(asked), got \(landed))")
-        tracker.apply(.resizeRefused(wid))
+    /// A hit marks the window judged. A minimum width (see `WidthJudge`) lays the strip out again
+    /// around it and does not spend the first-resize rule; a width-only miss seen once is asked again.
+    /// Any other first miss floats the window; later ones are logged and accepted.
+    private func judge(_ wid: WindowID, asked: CGRect, landed: CGRect) {
+        switch widthJudge.judge(wid, asked: asked, got: landed) {
+        case .hit: resizeJudged.insert(wid)
+        case .minimum(let minimum): learnMinimum(wid, minimum)
+        case .retry:
+            log("width miss \(wid.raw) \(label(of: wid)): got \(landed.width), asking again")
+            written[wid] = nil
+            flushUnlessBuffered()
+        case .miss:
+            guard resizeJudged.insert(wid).inserted else { return log("miss \(wid.raw) \(label(of: wid)): asked \(asked), got \(landed)") }
+            log("float \(wid.raw) \(label(of: wid)): resize refused (asked \(asked), got \(landed))")
+            tracker.apply(.resizeRefused(wid))
+        }
+    }
+
+    /// A minimum beyond the viewport's `w − g` floats the window: below that it still fits the display's
+    /// visible frame. Otherwise the column takes it (capped at `w − 2g`) and the strip is written again.
+    private func learnMinimum(_ wid: WindowID, _ minimum: CGFloat) {
+        if let viewport = workspaces.space(of: wid).flatMap({ workspaces.viewport(for: $0.display) }),
+            minimum > viewport.frame.width - viewport.gap {
+            log("float \(wid.raw) \(label(of: wid)): too wide (minimum width \(minimum))")
+            return tracker.apply(.resizeRefused(wid))
+        }
+        log("minimum width \(wid.raw) \(label(of: wid)): \(minimum)")
+        workspaces.setMinimumWidth(minimum, for: wid)
+        flushUnlessBuffered()
+    }
+
+    /// Buffered intents flush as one batch (a tab handover's remove + insert must pair), so a write result
+    /// only forces a flush when none are waiting; otherwise the scheduled flush writes the changed layout.
+    private func flushUnlessBuffered() {
+        guard buffer.isEmpty else { return }
+        flush(force: true)
     }
 
     /// The probe's read-back is the title band; the cache gets the spot recomputed with it.
@@ -622,6 +662,9 @@ import IWMCore
         return strip.columns.enumerated().map { index, column in
             let wids = column.windows
             var line = "    \(index + 1). " + wids.map { "\($0.raw) \(label(of: $0))" }.joined(separator: ", ")
+            line += " width \(column.width.formatted(.number.precision(.fractionLength(0...2))))"
+            if column.minimumWidth > 0 { line += " minimum \(Int(column.minimumWidth.rounded()))" }
+            if column.width == 1 { line += " full" }
             if index == strip.focusedIndex { line += " focused" }
             if let parked = wids.first.flatMap({ layout?.parked[$0] }) { line += " parked \(parked.side)" }
             return line

@@ -21,13 +21,15 @@ public struct Viewport: Equatable, Sendable {
     }
 }
 
-/// One column of the strip. M1: one window per column.
+/// One column of the strip. One window per column until M3.
 public struct Column: Equatable, Sendable {
     /// Width of a new column, as a fraction of the viewport (see `Strip.columnWidth`).
     public static let defaultWidth = 0.5
 
     public var windows: [WindowID]
     public var width: Double
+    /// The narrowest width in points the column's window accepts; 0 = none.
+    public var minimumWidth: CGFloat = 0
 
     public init(windows: [WindowID], width: Double = Column.defaultWidth) {
         self.windows = windows
@@ -43,6 +45,14 @@ public struct Strip: Equatable, Sendable {
     /// nil iff the strip is empty.
     public private(set) var focusedIndex: Int?
     public private(set) var viewOffset: CGFloat
+    /// The view from before the latest maximise, restored when that column goes back to ½.
+    private var maximizedFrom: MaximizedView?
+
+    /// The window that was maximised and the `viewOffset` it was maximised from.
+    private struct MaximizedView: Equatable, Sendable {
+        var window: WindowID
+        var offset: CGFloat
+    }
 
     public init() {
         self.init(columns: [], focusedIndex: nil, viewOffset: 0)
@@ -70,7 +80,11 @@ public struct Strip: Equatable, Sendable {
 
     public func columnWidth(at index: Int, in viewport: Viewport) -> CGFloat {
         let w = viewport.frame.width, g = viewport.gap
-        return min(columns[index].width * (w - g) - g, w - 2 * g)
+        let fraction = columns[index].width * (w - g) - g
+        // A minimum wider than the fraction (0.5 pt tolerance) makes the column full width, never
+        // an in-between width.
+        if columns[index].minimumWidth > fraction + 0.5 { return w - 2 * g }
+        return min(fraction, w - 2 * g)
     }
 
     public func columnX(at index: Int, in viewport: Viewport) -> CGFloat {
@@ -83,10 +97,10 @@ public struct Strip: Equatable, Sendable {
 
     /// New column right of the focused one, which takes focus. False if already present.
     @discardableResult
-    public mutating func insert(_ window: WindowID, in viewport: Viewport) -> Bool {
+    public mutating func insert(_ window: WindowID, in viewport: Viewport, minimumWidth: CGFloat = 0) -> Bool {
         guard !contains(window) else { return false }
         let index = focusedIndex.map { $0 + 1 } ?? 0
-        columns.insert(Column(windows: [window]), at: index)
+        columns.insert(newColumn(window, minimumWidth: minimumWidth), at: index)
         focusedIndex = index
         settle(in: viewport)
         return true
@@ -95,9 +109,9 @@ public struct Strip: Equatable, Sendable {
     /// New column at the right end; the focus index stays (an empty strip focuses it). False if
     /// already present.
     @discardableResult
-    public mutating func append(_ window: WindowID, in viewport: Viewport) -> Bool {
+    public mutating func append(_ window: WindowID, in viewport: Viewport, minimumWidth: CGFloat = 0) -> Bool {
         guard !contains(window) else { return false }
-        columns.append(Column(windows: [window]))
+        columns.append(newColumn(window, minimumWidth: minimumWidth))
         focusedIndex = focusedIndex ?? 0
         settle(in: viewport)
         return true
@@ -108,6 +122,7 @@ public struct Strip: Equatable, Sendable {
     public mutating func remove(_ window: WindowID, in viewport: Viewport) -> Bool {
         guard let index = columnIndex(of: window), let focused = focusedIndex else { return false }
         let removedWidth = columnWidth(at: index, in: viewport)
+        if let first = columns[index].windows.first, first == maximizedFrom?.window { maximizedFrom = nil }
         columns.remove(at: index)
         if columns.isEmpty {
             focusedIndex = nil
@@ -148,8 +163,49 @@ public struct Strip: Equatable, Sendable {
     public mutating func replace(_ old: WindowID, with new: WindowID, in viewport: Viewport) -> Bool {
         guard let index = columnIndex(of: old), !contains(new) else { return false }
         columns[index].windows = columns[index].windows.map { $0 == old ? new : $0 }
+        if maximizedFrom?.window == old { maximizedFrom?.window = new }
         settle(in: viewport)
         return true
+    }
+
+    /// Sets the minimum width of the window's column. False if absent.
+    @discardableResult
+    public mutating func setMinimumWidth(_ width: CGFloat, for window: WindowID, in viewport: Viewport) -> Bool {
+        guard let index = columnIndex(of: window) else { return false }
+        columns[index].minimumWidth = width
+        settle(in: viewport)
+        return true
+    }
+
+    /// The focused column becomes full width, or ½ if it already is. Going back to ½ returns to the
+    /// view from before the maximise, if this column was the latest one maximised.
+    public mutating func toggleMaximize(in viewport: Viewport) {
+        guard let focused = focusedIndex else { return }
+        let first = columns[focused].windows.first
+        if columns[focused].width != 1 {
+            columns[focused].width = 1
+            if let first { maximizedFrom = MaximizedView(window: first, offset: viewOffset) }
+            settle(in: viewport)
+            return
+        }
+        columns[focused].width = 0.5
+        if let saved = maximizedFrom, saved.window == first {
+            viewOffset = saved.offset
+            maximizedFrom = nil
+        }
+        settle(in: viewport)
+    }
+
+    /// Swaps the focused column with its left neighbour; focus follows it.
+    public mutating func moveLeft(in viewport: Viewport) {
+        guard let focused = focusedIndex, focused > 0 else { return }
+        swapFocused(with: focused - 1, in: viewport)
+    }
+
+    /// Swaps the focused column with its right neighbour; focus follows it.
+    public mutating func moveRight(in viewport: Viewport) {
+        guard let focused = focusedIndex, focused < columns.count - 1 else { return }
+        swapFocused(with: focused + 1, in: viewport)
     }
 
     /// Re-applies the scroll rule after the viewport changed.
@@ -159,11 +215,24 @@ public struct Strip: Equatable, Sendable {
 
     // MARK: Private
 
+    private func newColumn(_ window: WindowID, minimumWidth: CGFloat) -> Column {
+        var column = Column(windows: [window])
+        column.minimumWidth = minimumWidth
+        return column
+    }
+
+    private mutating func swapFocused(with other: Int, in viewport: Viewport) {
+        guard let focused = focusedIndex else { return }
+        columns.swapAt(focused, other)
+        focusedIndex = other
+        settle(in: viewport)
+    }
+
     private func columnIndex(of window: WindowID) -> Int? {
         columns.firstIndex { $0.windows.contains(window) }
     }
 
-    /// Minimum scroll so the focused column is fully visible, then clamp into the strip's range.
+    /// Minimum scroll so the focused column is fully visible, then (unless moving a column) the pair snap, then clamp into the strip's range.
     private mutating func settle(in viewport: Viewport) {
         let w = viewport.frame.width, g = viewport.gap
         if let focused = focusedIndex {
@@ -171,9 +240,32 @@ public struct Strip: Equatable, Sendable {
             let right = left + columnWidth(at: focused, in: viewport)
             if left - viewOffset < g { viewOffset = left - g }
             if right - viewOffset > w - g { viewOffset = right - (w - g) }
+            snapToPair(focused, in: viewport)
         }
         var length = g
         for i in columns.indices { length += columnWidth(at: i, in: viewport) + g }
         viewOffset = min(max(viewOffset, 0), max(0, length - w))
+    }
+
+    private func isHalf(_ index: Int?, in viewport: Viewport) -> Bool {
+        guard let index, columns.indices.contains(index) else { return false }
+        return columnWidth(at: index, in: viewport) < viewport.frame.width - 2 * viewport.gap
+    }
+
+    /// With ½ and full only, a half column alone at the viewport's left or right slot leaves an
+    /// empty half when a half partner sits on its other side; scroll so the pair fills the screen.
+    /// full | ½ | full still leaves an empty half, and all-½ strips never trigger this.
+    private mutating func snapToPair(_ focused: Int, in viewport: Viewport) {
+        guard isHalf(focused, in: viewport) else { return }
+        let w = viewport.frame.width, g = viewport.gap
+        let left = columnX(at: focused, in: viewport)
+        let width = columnWidth(at: focused, in: viewport)
+        let step = width + g
+        let leftHalf = isHalf(focused - 1, in: viewport), rightHalf = isHalf(focused + 1, in: viewport)
+        if abs(left - viewOffset - g) < 0.5, leftHalf, !rightHalf {
+            viewOffset -= step
+        } else if abs(left + width - viewOffset - (w - g)) < 0.5, rightHalf, !leftHalf {
+            viewOffset += step
+        }
     }
 }

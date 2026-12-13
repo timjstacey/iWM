@@ -18,6 +18,7 @@ public struct Modifiers: OptionSet, Hashable, Sendable {
 public enum KeyCode {
     public static let h: UInt16 = 0x04
     public static let l: UInt16 = 0x25
+    public static let f: UInt16 = 0x03
     public static let leftArrow: UInt16 = 123
     public static let rightArrow: UInt16 = 124
     /// Keys 1 through 9, in order.
@@ -50,6 +51,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     private var keyName: String {
         if key == KeyCode.h { return "H" }
         if key == KeyCode.l { return "L" }
+        if key == KeyCode.f { return "F" }
         if key == KeyCode.leftArrow { return "←" }
         if key == KeyCode.rightArrow { return "→" }
         if let index = KeyCode.digits.firstIndex(of: key) { return String(index + 1) }
@@ -62,6 +64,8 @@ public enum Action: Hashable, Sendable {
     case focusColumnLeft
     case focusColumnRight
     case moveColumnLeft
+    case moveColumnRight
+    case toggleMaximizeColumn
 }
 
 /// A chord bound to an action.
@@ -87,6 +91,8 @@ public enum Bindings {
         Binding(KeyChord(KeyCode.h, .meh), .focusColumnLeft),
         Binding(KeyChord(KeyCode.l, .meh), .focusColumnRight),
         Binding(KeyChord(KeyCode.h, .hyper), .moveColumnLeft),
+        Binding(KeyChord(KeyCode.l, .hyper), .moveColumnRight),
+        Binding(KeyChord(KeyCode.f, .meh), .toggleMaximizeColumn),
     ]
 
     /// Chords owned by the user's native Space shortcuts; iWM never binds them.

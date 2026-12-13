@@ -1,3 +1,5 @@
+import CoreGraphics
+
 /// A Space on a display.
 public struct SpaceKey: Hashable, Sendable {
     /// Display UUID.
@@ -16,6 +18,8 @@ public struct Workspaces: Equatable, Sendable {
     private var strips: [SpaceKey: Strip] = [:]
     private var active: [String: UInt64] = [:]
     private var pending: [SpaceKey: [PendingWindow]] = [:]
+    /// Minimum widths by window, kept when a window leaves its strip.
+    public private(set) var minimumWidths: [WindowID: CGFloat] = [:]
 
     /// A window queued for a Space whose display has no viewport yet.
     private struct PendingWindow: Equatable, Sendable {
@@ -32,6 +36,13 @@ public struct Workspaces: Equatable, Sendable {
             strips[key]?.fit(in: viewport)
         }
         applyPending(on: display)
+    }
+
+    /// Records the window's minimum width and applies it if the window is in a strip with a viewport.
+    public mutating func setMinimumWidth(_ width: CGFloat, for window: WindowID) {
+        minimumWidths[window] = width
+        guard let key = space(of: window), let viewport = viewports[key.display] else { return }
+        strips[key]?.setMinimumWidth(width, for: window, in: viewport)
     }
 
     /// Windows queued per Space while its display has no viewport, in the order they will apply.
@@ -69,7 +80,7 @@ public struct Workspaces: Equatable, Sendable {
         guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: false, into: key) }
         dequeue(window)
         var strip = strips[key] ?? Strip()
-        strip.insert(window, in: viewport)
+        strip.insert(window, in: viewport, minimumWidth: minimumWidths[window] ?? 0)
         strips[key] = strip
         return true
     }
@@ -81,7 +92,7 @@ public struct Workspaces: Equatable, Sendable {
         guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: true, into: key) }
         dequeue(window)
         var strip = strips[key] ?? Strip()
-        strip.append(window, in: viewport)
+        strip.append(window, in: viewport, minimumWidth: minimumWidths[window] ?? 0)
         strips[key] = strip
         return true
     }
@@ -96,12 +107,15 @@ public struct Workspaces: Equatable, Sendable {
     }
 
     /// `new` takes `old`'s place in whichever strip holds `old` and the Space is returned. Nil (no
-    /// change) if `old` is in no strip or `new` is in any strip.
+    /// change) if `old` is in no strip or `new` is in any strip. `old`'s minimum width carries over
+    /// unless `new` has its own, which wins.
     @discardableResult
     public mutating func replace(_ old: WindowID, with new: WindowID) -> SpaceKey? {
         guard let key = space(of: old), space(of: new) == nil, let viewport = viewports[key.display],
             strips[key]?.replace(old, with: new, in: viewport) == true
         else { return nil }
+        if minimumWidths[new] == nil { minimumWidths[new] = minimumWidths[old] }
+        if let width = minimumWidths[new] { strips[key]?.setMinimumWidth(width, for: new, in: viewport) }
         return key
     }
 
@@ -120,6 +134,24 @@ public struct Workspaces: Equatable, Sendable {
     public mutating func focusRight(on display: String) {
         guard let (key, viewport) = activeKey(on: display) else { return }
         strips[key]?.focusRight(in: viewport)
+    }
+
+    /// Maximises or restores the display's active strip's focused column.
+    public mutating func toggleMaximize(on display: String) {
+        guard let (key, viewport) = activeKey(on: display) else { return }
+        strips[key]?.toggleMaximize(in: viewport)
+    }
+
+    /// Moves the display's active strip's focused column left.
+    public mutating func moveLeft(on display: String) {
+        guard let (key, viewport) = activeKey(on: display) else { return }
+        strips[key]?.moveLeft(in: viewport)
+    }
+
+    /// Moves the display's active strip's focused column right.
+    public mutating func moveRight(on display: String) {
+        guard let (key, viewport) = activeKey(on: display) else { return }
+        strips[key]?.moveRight(in: viewport)
     }
 
     /// Drops the Space's strip and returns its windows in strip order, for re-insertion.

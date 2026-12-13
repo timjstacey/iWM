@@ -95,6 +95,7 @@ import IWMCore
         switch press.binding.action {
         case .focusColumnLeft, .focusColumnRight: progress.focusSeen = true
         case .moveColumnLeft: progress.moveSeen = true
+        case .moveColumnRight, .toggleMaximizeColumn: break
         }
         if !progress.roles.contains(press.focus) { progress.roles.append(press.focus) }
         showProgress()
