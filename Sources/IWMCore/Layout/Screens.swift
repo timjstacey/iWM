@@ -1,5 +1,18 @@
 import CoreGraphics
 
+/// A display's frame in global top-left coordinates (origin at the top-left of the main display,
+/// y grows downwards).
+public struct DisplayGeom: Equatable, Sendable {
+    public var frame: CGRect
+    /// Height of the band at the top that a window's top edge can't enter (menu bar).
+    public var topInset: CGFloat
+
+    public init(frame: CGRect, topInset: CGFloat = 0) {
+        self.frame = frame
+        self.topInset = topInset
+    }
+}
+
 /// A Cocoa rectangle (origin at the bottom-left of the primary display, y up) in global top-left
 /// coordinates.
 public func topLeftRect(_ cocoa: CGRect, primaryHeight: CGFloat) -> CGRect {

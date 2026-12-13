@@ -51,7 +51,7 @@ import IWMCore
 
     func dump() -> String {
         let names = displayNames()
-        return [registry.dump(displayNames: names), controller?.dumpStrips(displayNames: names)]
+        return [registry.dump(displayNames: names), controller?.dumpTiles(displayNames: names)]
             .compactMap { $0 }.joined(separator: "\n")
     }
 

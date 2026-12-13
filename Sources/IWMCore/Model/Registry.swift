@@ -6,9 +6,9 @@ public enum LayoutIntent: Equatable, Sendable {
     case remove(WindowID)
     case setActiveSpace(UInt64, on: String)
     case removeSpace(SpaceKey)
-    /// `new` takes `old`'s column (a tab handover).
+    /// `new` takes `old`'s place (a tab handover).
     case replace(WindowID, with: WindowID)
-    /// Like `insert`, but at the right end of the strip, leaving its focus alone.
+    /// Like `insert`, but at the bottom of the stack, leaving the focus alone.
     case append(WindowID, into: SpaceKey)
 }
 
@@ -53,7 +53,7 @@ public struct WindowRecord: Equatable, Sendable {
     public var isResizeRefused: Bool
     public var title: String?
     public var frame: CGRect?
-    /// The strip the emitted intents put it in.
+    /// The tile the emitted intents put it in.
     public var placement: SpaceKey?
 }
 

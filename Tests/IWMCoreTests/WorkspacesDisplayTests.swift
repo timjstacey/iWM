@@ -9,7 +9,7 @@ private let c1 = SpaceKey(display: "C", space: 1)
 private let d4 = SpaceKey(display: "D", space: 4)
 
 /// Displays "B" then "A" (set up in that order), each with the laptop viewport and one active Space.
-private func workspaces() -> Workspaces {
+private func bothDisplays() -> Workspaces {
     var ws = Workspaces()
     ws.setViewport(laptopViewport, for: "B")
     ws.setViewport(laptopViewport, for: "A")
@@ -18,32 +18,35 @@ private func workspaces() -> Workspaces {
     return ws
 }
 
-private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
-    for id in ids { ws.insert(id, into: key) }
+/// Inserts or appends, as the case asks.
+@discardableResult
+private func place(_ ws: inout Workspaces, _ window: WindowID, into key: SpaceKey, viaInsert: Bool) -> Bool {
+    guard !viaInsert else { return ws.insert(window, into: key) }
+    return ws.append(window, into: key)
 }
 
 @Suite struct WorkspacesAppendTests {
-    @Test func appendPutsTheWindowAtTheRightEndAndKeepsFocus() {
-        var ws = workspaces()
+    @Test func appendPutsTheWindowAtTheBottomOfTheStackAndKeepsFocus() {
+        var ws = bothDisplays()
         fill(&ws, a1, [1, 2, 3])
         ws.focus(2)
         let result = ws.append(9, into: a1)
         #expect(result)
-        #expect(ws.strip(a1)?.windows == [1, 2, 3, 9])
-        #expect(ws.strip(a1)?.focusedWindow == 2)
+        #expect(ws.tile(a1)?.windows == [1, 2, 3, 9])
+        #expect(ws.tile(a1)?.focused == 2)
         #expect(ws.space(of: 9) == a1)
     }
 
-    @Test func appendCreatesTheStripOnFirstSight() {
-        var ws = workspaces()
+    @Test func appendCreatesTheTileOnFirstSight() {
+        var ws = bothDisplays()
         let result = ws.append(9, into: a5)
         #expect(result)
-        #expect(ws.strip(a5)?.windows == [9])
-        #expect(ws.strip(a5)?.focusedWindow == 9)
+        #expect(ws.tile(a5)?.master == 9)
+        #expect(ws.tile(a5)?.focused == 9)
     }
 
     @Test func appendWithoutAViewportIsFalseButQueuesTheWindow() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         let result = ws.append(9, into: c1)
         #expect(!result)
         #expect(ws.space(of: 9) == nil)
@@ -51,8 +54,8 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
     }
 
     @Test(arguments: [SpaceKey(display: "A", space: 1), SpaceKey(display: "A", space: 5), SpaceKey(display: "B", space: 2)])
-    func appendOfAWindowInAnyStripIsAFalseNoOp(target: SpaceKey) {
-        var ws = workspaces()
+    func appendOfAWindowInAnyTileIsAFalseNoOp(target: SpaceKey) {
+        var ws = bothDisplays()
         fill(&ws, a1, [1])
         fill(&ws, b2, [2])
         let before = ws
@@ -62,16 +65,24 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
     }
 
     @Test func applyAppendIntentAppendsTheWindow() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         fill(&ws, a1, [1, 2])
         ws.focus(1)
         ws.apply([.append(9, into: a1)])
-        #expect(ws.strip(a1)?.windows == [1, 2, 9])
-        #expect(ws.strip(a1)?.focusedWindow == 1)
+        #expect(ws.tile(a1)?.windows == [1, 2, 9])
+        #expect(ws.tile(a1)?.focused == 1)
+    }
+
+    @Test func applyInsertIntentFocusesTheWindow() {
+        var ws = bothDisplays()
+        fill(&ws, a1, [1, 2])
+        ws.focus(1)
+        ws.apply([.insert(9, into: a1)])
+        #expect(ws.tile(a1)?.focused == 9)
     }
 
     @Test func applyAppendIntentOfAPlacedWindowChangesNothing() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         fill(&ws, a1, [1, 2])
         let before = ws
         ws.apply([.append(1, into: b2)])
@@ -82,28 +93,28 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
 @Suite struct WorkspacesRemoveDisplayTests {
     /// "A" holds Space 5 (inserted first) and Space 1; "B" holds Space 2.
     private func filled() -> Workspaces {
-        var ws = workspaces()
+        var ws = bothDisplays()
         fill(&ws, a5, [5, 6])
         fill(&ws, a1, [1, 2])
         fill(&ws, b2, [3])
         return ws
     }
 
-    @Test func returnsTheWindowsInStripKeyOrderThenStripOrder() {
+    @Test func returnsTheWindowsInSpaceOrderThenMasterThenStack() {
         var ws = filled()
         let removed = ws.removeDisplay("A")
         #expect(removed == [1, 2, 5, 6])
     }
 
-    @Test func dropsTheViewportActiveSpaceAndStrips() {
+    @Test func dropsTheViewportActiveSpaceAndTiles() {
         var ws = filled()
         ws.removeDisplay("A")
         #expect(ws.viewport(for: "A") == nil)
         #expect(ws.activeSpace(on: "A") == nil)
-        #expect(ws.strip(a1) == nil)
-        #expect(ws.strip(a5) == nil)
+        #expect(ws.tile(a1) == nil)
+        #expect(ws.tile(a5) == nil)
         #expect(ws.layout(on: "A") == nil)
-        #expect(ws.allStrips.allSatisfy { $0.key.display != "A" })
+        #expect(ws.allTiles.allSatisfy { $0.key.display != "A" })
         #expect(ws.space(of: 1) == nil)
     }
 
@@ -118,7 +129,7 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
     }
 
     @Test func aDisplayWithNoWindowsReturnsNothingAndIsDropped() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         let removed = ws.removeDisplay("A")
         #expect(removed == [])
         #expect(ws.viewport(for: "A") == nil)
@@ -136,7 +147,7 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
 
 @Suite struct WorkspacesDisplaysTests {
     @Test func displaysAreThoseWithAViewportSorted() {
-        #expect(workspaces().displays == ["A", "B"])
+        #expect(bothDisplays().displays == ["A", "B"])
     }
 
     @Test func aFreshWorkspacesHasNoDisplays() {
@@ -144,13 +155,13 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
     }
 
     @Test func aDisplayWithOnlyAnActiveSpaceIsNotListed() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         ws.setActiveSpace(1, on: "C")
         #expect(ws.displays == ["A", "B"])
     }
 
     @Test func aRemovedDisplayIsNoLongerListed() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         ws.removeDisplay("A")
         #expect(ws.displays == ["B"])
     }
@@ -158,7 +169,7 @@ private func fill(_ ws: inout Workspaces, _ key: SpaceKey, _ ids: [WindowID]) {
 
 /// Display "C" has no viewport; queue one insert, one append, one insert (windows 1, 2, 3).
 private func queued() -> Workspaces {
-    var ws = workspaces()
+    var ws = bothDisplays()
     ws.insert(1, into: c1)
     ws.append(2, into: c1)
     ws.insert(3, into: c1)
@@ -167,7 +178,7 @@ private func queued() -> Workspaces {
 
 @Suite struct WorkspacesPendingTests {
     @Test func insertWithoutAViewportIsFalseButQueuesTheWindow() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         let result = ws.insert(9, into: c1)
         #expect(!result)
         #expect(ws.pendingWindows == [c1: [9]])
@@ -188,10 +199,18 @@ private func queued() -> Workspaces {
     @Test func setViewportAppliesTheQueueInOrderWithItsKinds() {
         var ws = queued()
         ws.setViewport(laptopViewport, for: "C")
-        // insert 1 -> [1]; append 2 -> [1, 2]; insert 3 right of focus 1 -> [1, 3, 2], focus 3.
-        #expect(ws.strip(c1)?.windows == [1, 3, 2])
-        #expect(ws.strip(c1)?.focusedWindow == 3)
+        // insert 1 -> master; append 2 -> stack [2], focus stays 1; insert 3 -> stack [2, 3], focus 3.
+        #expect(ws.tile(c1)?.windows == [1, 2, 3])
+        #expect(ws.tile(c1)?.focused == 3)
         #expect(ws.space(of: 2) == c1)
+    }
+
+    @Test func aQueuedAppendDoesNotTakeFocus() {
+        var ws = bothDisplays()
+        ws.insert(1, into: c1)
+        ws.append(2, into: c1)
+        ws.setViewport(laptopViewport, for: "C")
+        #expect(ws.tile(c1)?.focused == 1)
     }
 
     @Test func setViewportEmptiesTheQueue() {
@@ -219,43 +238,30 @@ private func queued() -> Workspaces {
         ws.remove(2)
         #expect(ws.pendingWindows == [c1: [1, 3]])
         ws.setViewport(laptopViewport, for: "C")
-        #expect(ws.strip(c1)?.windows == [1, 3])
+        #expect(ws.tile(c1)?.windows == [1, 3])
         #expect(ws.space(of: 2) == nil)
     }
 
     @Test func removingTheLastQueuedWindowLeavesNoEntry() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         ws.insert(9, into: c1)
         ws.remove(9)
         #expect(ws.pendingWindows.isEmpty)
     }
 
-    @Test func insertOfAQueuedWindowIntoAStripMovesIt() {
+    @Test(arguments: [true, false])
+    func addingAQueuedWindowToATileMovesIt(viaInsert: Bool) {
         var ws = queued()
-        let result = ws.insert(2, into: a1)
+        let result = place(&ws, 2, into: a1, viaInsert: viaInsert)
         #expect(result)
         #expect(ws.space(of: 2) == a1)
         #expect(ws.pendingWindows == [c1: [1, 3]])
     }
 
-    @Test func appendOfAQueuedWindowIntoAStripMovesIt() {
+    @Test(arguments: [true, false])
+    func addingAQueuedWindowToAnotherPendingKeyMovesIt(viaInsert: Bool) {
         var ws = queued()
-        let result = ws.append(2, into: a1)
-        #expect(result)
-        #expect(ws.space(of: 2) == a1)
-        #expect(ws.pendingWindows == [c1: [1, 3]])
-    }
-
-    @Test func insertOfAQueuedWindowIntoAnotherPendingKeyMovesIt() {
-        var ws = queued()
-        let result = ws.insert(2, into: d4)
-        #expect(!result)
-        #expect(ws.pendingWindows == [c1: [1, 3], d4: [2]])
-    }
-
-    @Test func appendOfAQueuedWindowIntoAnotherPendingKeyMovesIt() {
-        var ws = queued()
-        let result = ws.append(2, into: d4)
+        let result = place(&ws, 2, into: d4, viaInsert: viaInsert)
         #expect(!result)
         #expect(ws.pendingWindows == [c1: [1, 3], d4: [2]])
     }
@@ -279,13 +285,13 @@ private func queued() -> Workspaces {
         var ws = queued()
         ws.removeDisplay("C")
         ws.setViewport(laptopViewport, for: "C")
-        #expect(ws.strip(c1)?.windows ?? [] == [])
+        #expect(ws.tile(c1)?.windows ?? [] == [])
     }
 }
 
 @Suite struct WorkspacesPendingIntentTests {
     @Test func applyingInsertAndAppendIntentsQueuesThem() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         ws.apply([.insert(1, into: c1), .append(2, into: c1), .insert(3, into: c1)])
         #expect(ws.pendingWindows == [c1: [1, 2, 3]])
         #expect(ws.space(of: 1) == nil)
@@ -311,10 +317,10 @@ private func queued() -> Workspaces {
     }
 
     @Test func queuedIntentsLandWhenTheViewportArrives() {
-        var ws = workspaces()
+        var ws = bothDisplays()
         ws.apply([.insert(1, into: c1), .append(2, into: c1), .insert(3, into: c1)])
         ws.setViewport(laptopViewport, for: "C")
-        #expect(ws.strip(c1)?.windows == [1, 3, 2])
+        #expect(ws.tile(c1)?.windows == [1, 2, 3])
         #expect(ws.pendingWindows.isEmpty)
     }
 }

@@ -1,0 +1,246 @@
+import CoreGraphics
+
+/// A window's CGWindowID.
+public struct WindowID: Hashable, Comparable, ExpressibleByIntegerLiteral, Sendable {
+    public let raw: UInt32
+
+    public init(_ raw: UInt32) { self.raw = raw }
+    public init(integerLiteral value: UInt32) { self.raw = value }
+
+    public static func < (lhs: WindowID, rhs: WindowID) -> Bool { lhs.raw < rhs.raw }
+}
+
+/// How a tile is arranged: master left of the stack, or master row above the stack rows.
+public enum Orientation: Equatable, Sendable {
+    case landscape, portrait
+}
+
+/// A direction in key order (h, j, k, l).
+public enum Direction: String, CaseIterable, Hashable, Sendable {
+    case left, down, up, right
+}
+
+/// The area a tile fills: a display's visible frame (global top-left coordinates) and the gap.
+public struct Viewport: Equatable, Sendable {
+    public var frame: CGRect
+    public var gap: CGFloat
+
+    public init(frame: CGRect, gap: CGFloat = 16) {
+        self.frame = frame
+        self.gap = gap
+    }
+
+    /// Portrait iff the frame is taller than wide.
+    public var orientation: Orientation {
+        frame.height > frame.width ? .portrait : .landscape
+    }
+}
+
+/// One master window and a stack of the others, for one display and Space. Weights belong to
+/// stack slots, not windows; any window joining or leaving resets them and clears full screen.
+public struct Tile: Equatable, Sendable {
+    /// The master/stack split: the master's share of the width (landscape) or height (portrait).
+    public private(set) var ratio = 0.5
+    public private(set) var master: WindowID?
+    /// Top to bottom.
+    public private(set) var stack: [WindowID] = []
+    /// One per stack slot; sums to 1.
+    public private(set) var weights: [Double] = []
+    /// nil iff the tile is empty.
+    public private(set) var focused: WindowID?
+    /// The stack window focused most recently; the top stack window when it leaves.
+    public private(set) var lastStack: WindowID?
+    public private(set) var fullScreen: WindowID?
+
+    public init() {}
+
+    /// The master, then the stack top to bottom.
+    public var windows: [WindowID] { (master.map { [$0] } ?? []) + stack }
+
+    public func contains(_ window: WindowID) -> Bool {
+        master == window || stack.contains(window)
+    }
+
+    // MARK: Adding and removing
+
+    /// The window goes to the bottom of the stack (the master of an empty tile) and takes focus.
+    /// False if already present.
+    @discardableResult
+    public mutating func insert(_ window: WindowID) -> Bool {
+        guard add(window) else { return false }
+        setFocus(window)
+        return true
+    }
+
+    /// As `insert`, but the focus stays (an empty tile focuses the window). False if already present.
+    @discardableResult
+    public mutating func append(_ window: WindowID) -> Bool {
+        guard add(window) else { return false }
+        focused = focused ?? window
+        return true
+    }
+
+    /// The master leaving promotes the top stack window. Focus on the leaver goes to the window
+    /// taking its place. False if absent.
+    @discardableResult
+    public mutating func remove(_ window: WindowID) -> Bool {
+        guard contains(window) else { return false }
+        let wasFocused = focused == window
+        if master == window {
+            master = stack.isEmpty ? nil : stack.removeFirst()
+            if wasFocused { focused = master }
+        } else if let index = stack.firstIndex(of: window) {
+            stack.remove(at: index)
+            if wasFocused { focused = stack.indices.contains(index) ? stack[index] : (stack.last ?? master) }
+        }
+        resetSlots()
+        if lastStack.map(stack.contains) != true { lastStack = stack.first }
+        return true
+    }
+
+    /// `new` takes `old`'s place, focus, `lastStack` and full-screen role. False (no change) if
+    /// `old` is absent or `new` is present.
+    @discardableResult
+    public mutating func replace(_ old: WindowID, with new: WindowID) -> Bool {
+        guard contains(old), !contains(new) else { return false }
+        func swapped(_ window: WindowID?) -> WindowID? { window == old ? new : window }
+        master = swapped(master)
+        stack = stack.map { $0 == old ? new : $0 }
+        focused = swapped(focused)
+        lastStack = swapped(lastStack)
+        fullScreen = swapped(fullScreen)
+        return true
+    }
+
+    // MARK: Focus, full screen
+
+    /// Focuses the window. False if absent.
+    @discardableResult
+    public mutating func focus(_ window: WindowID) -> Bool {
+        guard contains(window) else { return false }
+        setFocus(window)
+        return true
+    }
+
+    /// Sets or clears full screen for the focused window.
+    public mutating func toggleFullScreen() {
+        guard let focused else { return }
+        fullScreen = fullScreen == focused ? nil : focused
+    }
+
+    /// Focus moves to the neighbour in `direction`; nothing there, nothing happens.
+    public mutating func focus(_ direction: Direction, _ orientation: Orientation) {
+        guard let focused else { return }
+        guard let target = neighbour(of: focused, direction, orientation) else { return }
+        setFocus(target)
+    }
+
+    // MARK: Move
+
+    /// The focused window swaps with its neighbour in `direction` and keeps focus.
+    public mutating func move(_ direction: Direction, _ orientation: Orientation) {
+        guard let focused, let target = neighbour(of: focused, direction, orientation) else { return }
+        guard let a = windows.firstIndex(of: focused), let b = windows.firstIndex(of: target) else { return }
+        swapSlots(a, b)
+    }
+
+    // MARK: Resize
+
+    /// Moves the focused window's shared edge in `direction`: the ratio by `ratioStep`, or the
+    /// weights of the two windows sharing the edge by `weightStep`.
+    public mutating func resize(_ direction: Direction, _ orientation: Orientation, ratioStep: Double, weightStep: Double) {
+        guard let focused else { return }
+        let forward = direction == .down || direction == .right
+        if direction == .left || direction == .right {
+            if orientation == .landscape { moveRatio(by: forward ? ratioStep : -ratioStep) }
+            return
+        }
+        resizeVertically(focused, orientation, forward: forward, ratioStep: ratioStep, weightStep: weightStep)
+    }
+
+    // MARK: Private
+
+    private mutating func add(_ window: WindowID) -> Bool {
+        guard !contains(window) else { return false }
+        if master == nil {
+            master = window
+            focused = window
+        } else {
+            stack.append(window)
+            lastStack = lastStack ?? window
+        }
+        resetSlots()
+        return true
+    }
+
+    /// Equal weights, no full screen: the state after any window joins or leaves.
+    private mutating func resetSlots() {
+        weights = [Double](repeating: 1 / Double(max(stack.count, 1)), count: stack.count)
+        fullScreen = nil
+    }
+
+    private mutating func setFocus(_ window: WindowID) {
+        focused = window
+        if stack.contains(window) { lastStack = window }
+    }
+
+    /// Down / up: the focused window's lower edge (the bottom stack window: its top edge). In
+    /// portrait the master's lower edge is the ratio.
+    private mutating func resizeVertically(
+        _ window: WindowID, _ orientation: Orientation, forward: Bool, ratioStep: Double, weightStep: Double
+    ) {
+        guard let index = stack.firstIndex(of: window) else {
+            if orientation == .portrait { moveRatio(by: forward ? ratioStep : -ratioStep) }
+            return
+        }
+        if orientation == .portrait, stack.count == 1 {
+            moveRatio(by: forward ? ratioStep : -ratioStep)
+            return
+        }
+        guard stack.count > 1 else { return }
+        let boundary = index == stack.count - 1 ? index - 1 : index
+        moveWeights(boundary: boundary, by: forward ? weightStep : -weightStep, minimum: weightStep)
+    }
+
+    private mutating func moveRatio(by delta: Double) {
+        ratio = min(max(ratio + delta, 0.1), 0.9)
+    }
+
+    /// Grows `weights[boundary]` by `delta` and shrinks the next slot, unless a slot would fall
+    /// below `minimum`.
+    private mutating func moveWeights(boundary: Int, by delta: Double, minimum: Double) {
+        let upper = weights[boundary] + delta, lower = weights[boundary + 1] - delta
+        guard upper >= minimum - 1e-9, lower >= minimum - 1e-9 else { return }
+        weights[boundary] = upper
+        weights[boundary + 1] = lower
+    }
+
+    /// The window in `direction` from `window`: where focus goes, and what a move swaps with.
+    private func neighbour(of window: WindowID, _ direction: Direction, _ orientation: Orientation) -> WindowID? {
+        let isStack = stack.contains(window)
+        switch (orientation, direction) {
+        case (.landscape, .left): return isStack ? master : nil
+        case (.landscape, .right): return isStack ? nil : lastStack
+        case (.portrait, .left), (.portrait, .right): return nil
+        case (_, .down): return vertical(of: window, down: true, orientation)
+        case (_, .up): return vertical(of: window, down: false, orientation)
+        }
+    }
+
+    private func vertical(of window: WindowID, down: Bool, _ orientation: Orientation) -> WindowID? {
+        let rows = orientation == .portrait ? windows : stack
+        guard let index = rows.firstIndex(of: window) else { return nil }
+        let target = down ? index + 1 : index - 1
+        return rows.indices.contains(target) ? rows[target] : nil
+    }
+
+    /// Swaps the windows at two positions of `windows`; weights, ratio and focus stay. The stack
+    /// slot involved becomes `lastStack`.
+    private mutating func swapSlots(_ a: Int, _ b: Int) {
+        var all = windows
+        all.swapAt(a, b)
+        master = all.first
+        stack = Array(all.dropFirst())
+        lastStack = min(a, b) == 0 ? all[max(a, b)] : focused
+    }
+}

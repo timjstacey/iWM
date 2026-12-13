@@ -20,7 +20,7 @@ private func flushed(_ batch: [LayoutIntent], registry: Registry, ws: Workspaces
     return IntentBuffer.appendingMoves(
         coalesced,
         placement: { ws.space(of: $0) },
-        index: { window in ws.space(of: window).flatMap { ws.strip($0)?.windows.firstIndex(of: window) } })
+        index: { window in ws.space(of: window).flatMap { ws.tile($0)?.windows.firstIndex(of: window) } })
 }
 
 /// Laptop strip (Space 1) with its own windows focused on the first; the given Dell windows in
@@ -79,21 +79,21 @@ private func beforeReplug(order: [WindowID]) -> Workspaces {
     @Test func theLaptopStripEndsWithItsOwnColumnsThenTheMovedWindows() {
         var ws = before
         ws.apply(result())
-        #expect(ws.strip(laptopKey(1))?.windows == laptopOwn + dellWindows)
+        #expect(ws.tile(laptopKey(1))?.windows == laptopOwn + dellWindows)
     }
 
     @Test func theLaptopStripKeepsItsFocus() {
         var ws = before
         ws.apply(result())
-        #expect(ws.strip(laptopKey(1))?.focusedWindow == laptopOwn[0])
-        #expect(ws.strip(laptopKey(1))?.focusedIndex == 0)
+        #expect(ws.tile(laptopKey(1))?.focused == laptopOwn[0])
+        #expect(ws.tile(laptopKey(1))?.master == laptopOwn[0])
     }
 
     @Test func theDellStripsAreGone() {
         var ws = before
         ws.apply(result())
-        #expect(ws.strip(dellKey(72)) == nil)
-        #expect(ws.strip(dellKey(68)) == nil)
+        #expect(ws.tile(dellKey(72)) == nil)
+        #expect(ws.tile(dellKey(68)) == nil)
     }
 }
 
@@ -130,15 +130,15 @@ private func beforeReplug(order: [WindowID]) -> Workspaces {
         let before = beforeReplug(order: laptopOrder)
         var ws = before
         ws.apply(result(before: before))
-        #expect(ws.strip(dellKey(101))?.windows == laptopOrder)
+        #expect(ws.tile(dellKey(101))?.windows == laptopOrder)
     }
 
     @Test func theLaptopStripKeepsOnlyItsOwnColumnsAndFocus() {
         let before = beforeReplug(order: laptopOrder)
         var ws = before
         ws.apply(result(before: before))
-        #expect(ws.strip(laptopKey(1))?.windows == laptopOwn)
-        #expect(ws.strip(laptopKey(1))?.focusedWindow == laptopOwn[0])
+        #expect(ws.tile(laptopKey(1))?.windows == laptopOwn)
+        #expect(ws.tile(laptopKey(1))?.focused == laptopOwn[0])
     }
 
     @Test func aDifferentLaptopOrderGivesTheDifferentDellOrder() {
@@ -146,6 +146,6 @@ private func beforeReplug(order: [WindowID]) -> Workspaces {
         let before = beforeReplug(order: order)
         var ws = before
         ws.apply(result(before: before))
-        #expect(ws.strip(dellKey(101))?.windows == order)
+        #expect(ws.tile(dellKey(101))?.windows == order)
     }
 }

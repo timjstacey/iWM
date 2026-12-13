@@ -237,9 +237,9 @@ private func close(_ a: Double?, _ b: Double, tolerance: Double = 1e-6) -> Bool 
         ws.apply(addWindow(&r, 1772, pid: 93730, space: 72))
         ws.apply(addWindow(&r, 105, pid: 1683, space: 72))
         ws.apply(intents(run(&r, events)))
-        #expect(ws.strip(laptopKey(1))?.windows == [1772, 105, 2101])
-        #expect(ws.strip(dellKey(72)) == nil)
-        #expect(ws.strip(dellKey(68)) == nil)
+        #expect(ws.tile(laptopKey(1))?.windows == [1772, 105, 2101])
+        #expect(ws.tile(dellKey(72)) == nil)
+        #expect(ws.tile(dellKey(68)) == nil)
     }
 
     @Test func settlingNeverEndsBeforeTheLastMove() {
@@ -340,8 +340,8 @@ private func close(_ a: Double?, _ b: Double, tolerance: Double = 1e-6) -> Bool 
         ws.apply(addWindow(&r, 1772, pid: 93730, space: 1))
         ws.apply(addWindow(&r, 105, pid: 1683, space: 1))
         ws.apply(intents(run(&r, events)))
-        #expect(ws.strip(dellKey(101))?.windows == [105, 1772, 2101])
-        #expect(ws.strip(laptopKey(68)) == nil)
+        #expect(ws.tile(dellKey(101))?.windows == [105, 1772, 2101])
+        #expect(ws.tile(laptopKey(68)) == nil)
     }
 
     @Test func aBeganOnlyGapOfOnePointSevenSecondsKeepsSettling() {
@@ -453,7 +453,7 @@ private func close(_ a: Double?, _ b: Double, tolerance: Double = 1e-6) -> Bool 
         let coalesced = IntentBuffer.coalesce(batch, placement: { ws.space(of: $0) }, pid: { r.windows[$0]?.pid })
         #expect(coalesced == [.replace(1799, with: 1820)])
         ws.apply(coalesced)
-        #expect(ws.strip(laptopKey(1))?.windows == [1820])
+        #expect(ws.tile(laptopKey(1))?.windows == [1820])
     }
 
     /// The pids are read before the replay: the Registry has dropped 1820 by the time its close ends the batch.

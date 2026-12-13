@@ -69,7 +69,7 @@ struct HotkeyPress {
         setUpStatusItem()
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
-        hotkeys.register(Bindings.defaults)
+        hotkeys.register(Config.default.bindings)
         startHotkeyCheck()
         startTrackerIfTrusted()
     }

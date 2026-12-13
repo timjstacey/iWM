@@ -607,7 +607,7 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         ws.apply(addWindow(&r, 11, space: 68))
         #expect(ws.activeSpace(on: laptopUUID) == 1)
         #expect(ws.activeSpace(on: dellUUID) == 72)
-        #expect(ws.strip(laptopKey(1))?.windows == [10])
+        #expect(ws.tile(laptopKey(1))?.windows == [10])
         #expect(ws.space(of: 11) == dellKey(68))
     }
 
@@ -617,7 +617,7 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         ws.apply(r.apply(.leftSpace(10, space: 1)))
         ws.apply(r.apply(.joinedSpace(10, pid: nil, space: 83)))
         #expect(ws.space(of: 10) == laptopKey(83))
-        #expect(ws.strip(laptopKey(1))?.windows == [])
+        #expect(ws.tile(laptopKey(1))?.windows == [])
     }
 
     @Test func minimiseAndRestoreLeaveAndEnterTheStrip() {
@@ -634,7 +634,7 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         ws.apply(addWindow(&r, 10, space: 68))
         ws.apply(r.apply(.spacesRead([initialTopology[0]])))
         #expect(ws.space(of: 10) == nil)
-        #expect(ws.strip(dellKey(68)) == nil)
+        #expect(ws.tile(dellKey(68)) == nil)
         #expect(ws.activeSpace(on: dellUUID) == nil)
     }
 

@@ -12,12 +12,13 @@ import IWMCore
     private var actionsByID: [UInt32: () -> Void] = [:]
     private var nextActionID: UInt32 = 1000
 
-    /// Registers `bindings`, skipping reserved chords and repeats of a chord.
+    /// Registers `bindings`, skipping reserved chords and repeats of a chord. The problems are the
+    /// main-table problems of `bindings`.
     func register(_ bindings: [Binding]) {
-        let problems = Bindings.problems(in: bindings)
+        let problems = Bindings.problems(in: bindings, table: .main)
         for problem in problems { log("binding problem: \(problem)") }
         let reserved = Set(problems.compactMap { problem -> KeyChord? in
-            guard case .reserved(let chord) = problem else { return nil }
+            guard case .reserved(let chord, _) = problem else { return nil }
             return chord
         })
         var seen = Set<KeyChord>()

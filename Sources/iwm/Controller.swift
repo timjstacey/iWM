@@ -1,8 +1,8 @@
 import AppKit
 import IWMCore
 
-/// The single writer: owns the strips, buffers the Registry's intents, and turns every change of
-/// layout into AX writes through the `FrameWriter`. Only active strips are written.
+/// The single writer: owns the tiles, buffers the Registry's intents, and turns every change of
+/// layout into AX writes through the `FrameWriter`. Only active tiles are written.
 @MainActor final class Controller {
     private unowned let tracker: Tracker
     private let writer = FrameWriter()
@@ -13,12 +13,6 @@ import IWMCore
     private var flushTask: Task<Void, Never>?
     /// What was last written (or asked) per window.
     private var written: [WindowID: Target] = [:]
-    /// Title band per window; unknown until its first park.
-    private var bands: [WindowID: CGFloat] = [:]
-    /// The newest probe park per window: the spot asked for and the display it belongs to.
-    /// The display and side of each window's latest park target, for putting it back when it leaves.
-    private var parkedAt: [WindowID: (display: String, side: Side)] = [:]
-    private var probes: [WindowID: (home: DisplayGeom, asked: CGPoint)] = [:]
     /// A window's pid from when an intent naming it was buffered; the Registry forgets closed windows.
     private var pids: [WindowID: Int32] = [:]
     /// Windows whose first `setFrame` result has been judged by the first-resize rule.
@@ -33,11 +27,8 @@ import IWMCore
     /// A display change `displaysChanged` saw that no flush has applied yet.
     private var pendingDisplayChange: DisplayChange?
     /// A signal saw a display set that differs from `displays`, even if it is back to equal by Settle
-    /// (a display that left and returned moved the parked windows).
+    /// (a display that left and returned moved the windows).
     private var sawDisplaySetChange = false
-    /// The `.park` entries of `written` from before a display change cleared it, for `unparkLeavers`
-    /// in the flush that applies the change.
-    private var parkedBeforeChange: [WindowID: Target] = [:]
     /// A flush after stale results cleared the cache, so the windows they left behind are written.
     private var staleFlushTask: Task<Void, Never>?
     /// Stale write results since the last summary line.
@@ -99,10 +90,10 @@ import IWMCore
         if applyFocus(wid) { write() }
     }
 
-    /// Focuses the window's column if it is in an active strip; true when the strip changed.
+    /// Focuses the window if it is in an active tile; true when the tile changed.
     private func applyFocus(_ wid: WindowID) -> Bool {
         guard let key = workspaces.space(of: wid), workspaces.activeSpace(on: key.display) == key.space,
-            workspaces.strip(key)?.focusedWindow != wid
+            workspaces.tile(key)?.focused != wid
         else { return false }
         if let own = ownFocus, Self.now < own.until, wid != own.wid {
             log("focus echo of \(wid.raw) ignored")
@@ -134,7 +125,7 @@ import IWMCore
     }
 
     /// Displays settled after a change: new viewports, gone displays dropped, and every active
-    /// strip written again. Windows that change strip go to the right end of the target strip.
+    /// tile written again. Windows that change tile go to the bottom of the target tile's stack.
     func displaysChanged() {
         isDisplayChangeOpen = false
         guard isStarted, !isPaused else { return }
@@ -154,7 +145,6 @@ import IWMCore
         let isChanged = isSetChanged || pendingDisplayChange?.isChanged == true
         sawDisplaySetChange = false
         if isSetChanged {
-            parkedBeforeChange.merge(written.filter { if case .park = $0.value { return true } else { return false } }) { _, new in new }
             written.removeAll()
         }
         pendingDisplayChange = DisplayChange(before: before, isChanged: isChanged)
@@ -163,8 +153,7 @@ import IWMCore
 
     private func dropDisplay(_ uuid: String) {
         let windows = workspaces.removeDisplay(uuid)
-        parkedAt = parkedAt.filter { $0.value.display != uuid }
-        log("display \(uuid) gone: \(windows.count) windows leave its strips")
+        log("display \(uuid) gone: \(windows.count) windows leave its tiles")
     }
 
     // MARK: From the menu and hotkeys
@@ -177,11 +166,10 @@ import IWMCore
 
     private func run(_ action: Action) {
         switch action {
-        case .focusColumnLeft: moveFocus { workspaces.focusLeft(on: $0) }
-        case .focusColumnRight: moveFocus { workspaces.focusRight(on: $0) }
-        case .moveColumnLeft: changeStrip { workspaces.moveLeft(on: $0) }
-        case .moveColumnRight: changeStrip { workspaces.moveRight(on: $0) }
-        case .toggleMaximizeColumn: changeStrip { workspaces.toggleMaximize(on: $0) }
+        case .focus(let direction): moveFocus { workspaces.focus(direction, on: $0) }
+        case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
+        case .toggleFullScreen, .toggleFloat, .toggleResizeMode, .exitResizeMode, .resize:
+            log("action \(action.name) not yet wired (phase 17/18)")
         }
     }
 
@@ -192,13 +180,12 @@ import IWMCore
         if paused { pause() } else { resume() }
     }
 
-    /// Stops flushing and writing and puts the parked windows of the active strips back on screen.
+    /// Stops flushing and writing.
     func pause() {
         guard isStarted, !isPaused else { return }
         flushTask?.cancel()
         pendingDisplayChange = nil
         isPaused = true
-        restoreParked()
         log("controller paused")
     }
 
@@ -208,7 +195,6 @@ import IWMCore
         isPaused = false
         workspaces = Workspaces()
         written.removeAll()
-        parkedBeforeChange = [:]
         readDisplays()
         buffer = Self.adoptionBuffer
         isAdopted = false
@@ -217,22 +203,21 @@ import IWMCore
         log("controller resumed")
     }
 
-    /// Quit: parked windows back on screen, then waits for the writes.
+    /// Quit: waits for the writes.
     func shutdown() {
         guard isStarted else { return }
         flushTask?.cancel()
-        if !isPaused { restoreParked() }
         writer.drain(timeout: 1)
     }
 
-    /// The active strip of each display, columns in order, for the state dump.
-    func dumpStrips(displayNames: [String: String]) -> String {
-        var lines = ["Strips", "  workspaces displays: \(workspaces.displays.map { displayNames[$0] ?? $0 }.joined(separator: ", "))"]
+    /// The active tile of each display, for the state dump.
+    func dumpTiles(displayNames: [String: String]) -> String {
+        var lines = ["Tiles", "  workspaces displays: \(workspaces.displays.map { displayNames[$0] ?? $0 }.joined(separator: ", "))"]
         for display in displays {
             guard let space = workspaces.activeSpace(on: display.uuid) else { continue }
             let key = SpaceKey(display: display.uuid, space: space)
             lines.append("  \(displayNames[display.uuid] ?? display.uuid) Space \(space)")
-            lines += columnLines(key: key, layout: workspaces.layout(on: display.uuid))
+            lines += tileLines(key: key)
         }
         for (key, windows) in workspaces.pendingWindows.sorted(by: { ($0.key.display, $0.key.space) < ($1.key.display, $1.key.space) }) {
             lines.append("  pending \(displayNames[key.display] ?? key.display) Space \(key.space): \(windows.map { String($0.raw) }.joined(separator: " "))")
@@ -254,7 +239,7 @@ import IWMCore
         }
     }
 
-    /// The strips before a display change was applied, for ordering the windows that change strip.
+    /// The tiles before a display change was applied, for ordering the windows that change tile.
     private struct DisplayChange {
         let before: Workspaces
         let isChanged: Bool
@@ -280,8 +265,8 @@ import IWMCore
         let batch = buffer.take()
         let displayChange = pendingDisplayChange
         pendingDisplayChange = nil
-        // After a display change the windows of a gone display are placed by the strips from before it.
-        // Windows `setViewport` took from the queue while the displays were read are in live strips only.
+        // After a display change the windows of a gone display are placed by the tiles from before it.
+        // Windows `setViewport` took from the queue while the displays were read are in live tiles only.
         dequeueRemoved(in: batch)
         let before = displayChange?.before
         let current = workspaces
@@ -297,7 +282,7 @@ import IWMCore
             pendingFocus = nil
             _ = applyFocus(wid)
         }
-        forgetWindowsOutsideStrips()
+        forgetWindowsOutsideTiles()
         let ops = write()
         if let displayChange { log("display change: \(displayChange.isChanged ? "changed" : "unchanged") \(displays.map(\.uuid)), \(ops) ops") }
         if !batch.isEmpty { log("flush: \(batch.count) buffered -> \(intents.count) intents, \(ops) ops \(intents)") }
@@ -307,7 +292,7 @@ import IWMCore
         }
     }
 
-    /// A queued window has no strip, so a buffered remove of it would net to nothing: dequeue it here.
+    /// A queued window has no tile, so a buffered remove of it would net to nothing: dequeue it here.
     private func dequeueRemoved(in batch: [LayoutIntent]) {
         let pending = Set(workspaces.pendingWindows.values.joined())
         for intent in batch {
@@ -321,7 +306,7 @@ import IWMCore
     private func appendingMoves(_ intents: [LayoutIntent], before: Workspaces) -> [LayoutIntent] {
         IntentBuffer.appendingMoves(
             intents, placement: { before.space(of: $0) },
-            index: { wid in before.space(of: wid).flatMap { before.strip($0)?.windows.firstIndex(of: wid) } },
+            index: { wid in before.space(of: wid).flatMap { before.tile($0)?.windows.firstIndex(of: wid) } },
             isConnected: { uuid in displays.contains { $0.uuid == uuid } })
     }
 
@@ -339,30 +324,10 @@ import IWMCore
         if let pid = tracker.registry.windows[wid]?.pid { pids[wid] = pid }
     }
 
-    /// A parked window that left every strip is put back on screen before it is forgotten. A closed
-    /// window has no element and is skipped.
-    private func unparkLeavers() {
-        let candidates = parkedBeforeChange.merging(written) { _, new in new }
-        parkedBeforeChange = [:]
-        for (wid, target) in candidates.sorted(by: { $0.key < $1.key }) where workspaces.space(of: wid) == nil {
-            guard case .park(_, let size) = target, let at = parkedAt[wid], tracker.element(of: wid) != nil,
-                let display = displays.first(where: { $0.uuid == at.display })
-            else { continue }
-            let origins = restoreOrigins([wid: ParkedWindow(size: size, side: at.side)], viewport: display.viewport)
-            guard let origin = origins[wid] else { continue }
-            log("unpark \(wid.raw) \(label(of: wid)): left the strip")
-            submit([.park(wid, origin: origin, size: nil)], isRestore: true)
-        }
-    }
-
-    private func forgetWindowsOutsideStrips() {
-        unparkLeavers()
-        parkedAt = parkedAt.filter { workspaces.space(of: $0.key) != nil }
+    private func forgetWindowsOutsideTiles() {
         for wid in pids.keys where workspaces.space(of: wid) == nil { widthJudge.forget(wid) }
         pids = pids.filter { workspaces.space(of: $0.key) != nil }
         written = written.filter { workspaces.space(of: $0.key) != nil }
-        bands = bands.filter { workspaces.space(of: $0.key) != nil }
-        probes = probes.filter { workspaces.space(of: $0.key) != nil }
         resizeJudged.formIntersection(pids.keys)
     }
 
@@ -379,7 +344,7 @@ import IWMCore
         return active + placed.map { .insert($0.0, into: $0.1) }
     }
 
-    /// The first flush inserts each Space's windows in their current left-to-right order.
+    /// The first flush inserts each Space's windows in their current left-to-right order (the leftmost becomes the master).
     private func adoptionOrdered(_ intents: [LayoutIntent]) -> [LayoutIntent] {
         var inserts: [SpaceKey: [WindowID]] = [:]
         var others: [LayoutIntent] = []
@@ -405,7 +370,7 @@ import IWMCore
         log("adopted \(pids.count) windows, focus \(front.map { String($0.raw) } ?? "-")")
     }
 
-    /// The front-most window (WindowServer lists on-screen windows front to back) that is in a strip.
+    /// The front-most window (WindowServer lists on-screen windows front to back) that is in a tile.
     private func frontmostManaged() -> WindowID? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { ($0[kCGWindowNumber as String] as? UInt32).map { WindowID($0) } }
@@ -420,14 +385,14 @@ import IWMCore
         move(display)
         write()
         guard let space = workspaces.activeSpace(on: display),
-            let wid = workspaces.strip(SpaceKey(display: display, space: space))?.focusedWindow
+            let wid = workspaces.tile(SpaceKey(display: display, space: space))?.focused
         else { return }
         focusWindow(wid)
     }
 
-    /// Changes the active strip of the display under the focused window and writes. The focused
+    /// Changes the active tile of the display under the focused window and writes. The focused
     /// window stays, so there is no AX focus call.
-    private func changeStrip(_ change: (String) -> Void) {
+    private func changeTile(_ change: (String) -> Void) {
         guard let display = focusedDisplay() else { return }
         change(display)
         write()
@@ -458,13 +423,13 @@ import IWMCore
         for display in displays { workspaces.setViewport(display.viewport, for: display.uuid) }
     }
 
-    /// Writes every active strip's difference from the cache; returns the number of ops.
+    /// Writes every active tile's difference from the cache; returns the number of ops.
     @discardableResult
     private func write() -> Int {
         var targets: [WindowID: Target] = [:]
-        for (index, display) in displays.enumerated() {
+        for display in displays {
             guard let layout = workspaces.layout(on: display.uuid) else { continue }
-            targets.merge(self.targets(of: layout, on: index)) { first, _ in first }
+            targets.merge(self.targets(of: layout)) { first, _ in first }
         }
         let ops = FramePlan.plan(targets: targets, written: written)
         for (wid, target) in targets where ops.contains(where: { $0.window == wid }) { written[wid] = target }
@@ -472,24 +437,12 @@ import IWMCore
         return ops.count
     }
 
-    private func targets(of layout: Layout, on index: Int) -> [WindowID: Target] {
-        let display = displays[index]
-        var result = layout.frames.mapValues { Target.frame($0) }
-        for (wid, parked) in layout.parked {
-            let size = CGSize(width: parked.size.width.rounded(), height: parked.size.height.rounded())
-            let origin = parkedOrigin(
-                size: size, side: parked.side, displays: displays.map(\.geom), home: index,
-                viewport: display.viewport, titleBand: bands[wid] ?? Self.defaultBand)
-            result[wid] = .park(origin: origin, size: size)
-            parkedAt[wid] = (display.uuid, parked.side)
-        }
-        return result
+    private func targets(of layout: Layout) -> [WindowID: Target] {
+        layout.frames.mapValues { Target.frame($0) }
     }
 
-    private static let defaultBand: CGFloat = 52
-
-    /// Groups the ops by app and queues them (`isRestore`: they survive a display change's cancel); a window without an element is skipped and left out of the cache.
-    private func submit(_ ops: [WindowOp], isRestore: Bool = false) {
+    /// Groups the ops by app and queues them; a window without an element is skipped and left out of the cache.
+    private func submit(_ ops: [WindowOp]) {
         var byPid: [Int32: [WriteJob]] = [:]
         for op in ops {
             guard let element = tracker.element(of: op.window), let pid = pids[op.window] ?? tracker.registry.windows[op.window]?.pid
@@ -498,21 +451,9 @@ import IWMCore
                 written[op.window] = nil
                 continue
             }
-            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: probing(op), isRestore: isRestore))
+            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op))
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
-    }
-
-    /// A park of a window with an unknown title band asks for the probe spot instead. Any newer op
-    /// for the window makes an older probe's result useless.
-    private func probing(_ op: WindowOp) -> WindowOp {
-        probes[op.window] = nil
-        guard case .park(let wid, let origin, let size) = op, bands[wid] == nil, let key = workspaces.space(of: wid),
-            let home = displays.first(where: { $0.uuid == key.display })?.geom,
-            let probe = titleBandProbe(spot: origin, home: home)
-        else { return op }
-        probes[wid] = (home, probe)
-        return .park(wid, origin: probe, size: size)
     }
 
     // MARK: Results
@@ -522,17 +463,14 @@ import IWMCore
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         if let error = result.error {
             written[wid] = nil
-            probes[wid] = nil
             return log("write error \(wid.raw) \(label(of: wid)): AXError \(error.rawValue)")
         }
         guard let landed = result.landed else {
             written[wid] = nil
-            probes[wid] = nil
             return log("write \(wid.raw) \(label(of: wid)): no read-back")
         }
         switch result.op {
         case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed)
-        case .park(_, let origin, _): learnBand(wid, asked: origin, landed: landed)
         }
     }
 
@@ -541,7 +479,6 @@ import IWMCore
     private func dropStale(_ wid: WindowID, isNewest: Bool) {
         if isNewest {
             written[wid] = nil
-            probes[wid] = nil
             scheduleStaleFlush()
         }
         staleCount += 1
@@ -566,7 +503,7 @@ import IWMCore
         }
     }
 
-    /// A hit marks the window judged. A minimum width (see `WidthJudge`) lays the strip out again
+    /// A hit marks the window judged. A minimum width (see `WidthJudge`) lays the tile out again
     /// around it and does not spend the first-resize rule; a width-only miss seen once is asked again.
     /// Any other first miss floats the window; later ones are logged and accepted.
     private func judge(_ wid: WindowID, asked: CGRect, landed: CGRect) {
@@ -604,70 +541,25 @@ import IWMCore
         flush(force: true)
     }
 
-    /// The probe's read-back is the title band; the cache gets the spot recomputed with it.
-    private func learnBand(_ wid: WindowID, asked: CGPoint, landed: CGRect) {
-        guard let probe = probes[wid], probe.asked == asked else { return }
-        probes[wid] = nil
-        let band = learnedTitleBand(home: probe.home, landedY: landed.minY)
-        bands[wid] = band
-        log("title band \(wid.raw) \(label(of: wid)): \(band)")
-        guard case .park(_, let size)? = written[wid], let key = workspaces.space(of: wid),
-            let index = displays.firstIndex(where: { $0.uuid == key.display }),
-            let parked = workspaces.layout(on: key.display)?.parked[wid]
-        else { return }
-        let recomputed = parkedOrigin(
-            size: size, side: parked.side, displays: displays.map(\.geom), home: index,
-            viewport: displays[index].viewport, titleBand: band)
-        written[wid] = .park(origin: landed.origin, size: size)
-        guard abs(recomputed.x - landed.minX) > 1 || abs(recomputed.y - landed.minY) > 1, buffer.isEmpty else { return }
-        flush(force: true)
-    }
-
     private func label(of wid: WindowID) -> String {
         let registry = tracker.registry
         guard let pid = registry.windows[wid]?.pid ?? pids[wid] else { return "?" }
         return registry.apps[pid]?.name ?? "pid \(pid)"
     }
 
-    // MARK: Pause and quit
-
-    /// Every parked window of every strip, on any Space, and every window written as parked and still
-    /// in a strip, goes to `restoreOrigins`, keeping its size.
-    private func restoreParked() {
-        var parked: [String: [WindowID: ParkedWindow]] = [:]
-        for (key, strip) in workspaces.allStrips {
-            guard let viewport = workspaces.viewport(for: key.display) else { continue }
-            for (wid, window) in Solver.solve(strip, in: viewport).parked {
-                let size = CGSize(width: window.size.width.rounded(), height: window.size.height.rounded())
-                parked[key.display, default: [:]][wid] = ParkedWindow(size: size, side: window.side)
-            }
-        }
-        for (wid, target) in written {
-            guard case .park(_, let size) = target, let key = workspaces.space(of: wid) else { continue }
-            let side = parked[key.display]?[wid]?.side ?? .left
-            parked[key.display, default: [:]][wid] = ParkedWindow(size: size, side: side)
-        }
-        for display in displays {
-            guard let windows = parked[display.uuid] else { continue }
-            let origins = restoreOrigins(windows, viewport: display.viewport)
-            submit(origins.sorted { $0.key < $1.key }.map { .park($0.key, origin: $0.value, size: nil) }, isRestore: true)
-        }
-        written.removeAll()
-    }
-
     // MARK: Dump
 
-    private func columnLines(key: SpaceKey, layout: Layout?) -> [String] {
-        guard let strip = workspaces.strip(key) else { return [] }
-        return strip.columns.enumerated().map { index, column in
-            let wids = column.windows
-            var line = "    \(index + 1). " + wids.map { "\($0.raw) \(label(of: $0))" }.joined(separator: ", ")
-            line += " width \(column.width.formatted(.number.precision(.fractionLength(0...2))))"
-            if column.minimumWidth > 0 { line += " minimum \(Int(column.minimumWidth.rounded()))" }
-            if column.width == 1 { line += " full" }
-            if index == strip.focusedIndex { line += " focused" }
-            if let parked = wids.first.flatMap({ layout?.parked[$0] }) { line += " parked \(parked.side)" }
-            return line
+    private func tileLines(key: SpaceKey) -> [String] {
+        guard let tile = workspaces.tile(key) else { return [] }
+        func describe(_ wid: WindowID) -> String {
+            var text = "\(wid.raw) \(label(of: wid))"
+            if wid == tile.focused { text += " focused" }
+            if wid == tile.fullScreen { text += " full screen" }
+            if let minimum = workspaces.minimumWidths[wid], minimum > 0 { text += " minimum \(Int(minimum.rounded()))" }
+            return text
         }
+        let ratio = tile.ratio.formatted(.number.precision(.fractionLength(0...2)))
+        return ["    master: " + (tile.master.map(describe) ?? "-"), "    ratio \(ratio)"]
+            + tile.stack.map { "    stack: " + describe($0) }
     }
 }

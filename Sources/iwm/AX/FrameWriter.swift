@@ -23,7 +23,7 @@ struct WriteJob: Sendable {
 extension WindowOp {
     var window: WindowID {
         switch self {
-        case .setFrame(let wid, _), .park(let wid, _, _): return wid
+        case .setFrame(let wid, _): return wid
         }
     }
 }
@@ -233,11 +233,6 @@ private final class Epoch: @unchecked Sendable {
             }
             let isHit = landed.map { FramePlan.isHit(asked: rect, got: $0) } ?? false
             return WriteResult(wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, generation: job.generation)
-        case .park(let wid, let origin, let size):
-            let error = attempt(
-                (size.map { size in [{ AXWindow.setSize(element, size, timeout: timeout) }] } ?? [])
-                    + [{ AXWindow.setPosition(element, origin, timeout: timeout) }])
-            return WriteResult(wid: wid, op: job.op, landed: AXWindow.frame(element, timeout: timeout), isHit: error == nil, error: error, generation: job.generation)
         }
     }
 

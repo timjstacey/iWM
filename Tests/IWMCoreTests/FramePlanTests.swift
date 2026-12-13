@@ -6,12 +6,6 @@ private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGR
     CGRect(x: x, y: y, width: w, height: h)
 }
 
-private func size(_ w: CGFloat, _ h: CGFloat) -> CGSize { CGSize(width: w, height: h) }
-
-private func parkTarget(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Target {
-    .park(origin: CGPoint(x: x, y: y), size: size(w, h))
-}
-
 @Suite struct FrameRoundingTests {
     @Test(arguments: [
         (rect(10.3, 20.2, 100.1, 50.1), rect(10, 20, 100, 50)),
@@ -55,51 +49,15 @@ private func parkTarget(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) 
         #expect(ops == [.setFrame(1, rect(728, 46, 696, 838))])
     }
 
-    @Test func aParkNotWrittenYetCarriesItsSize() {
-        let ops = FramePlan.plan(targets: [1: parkTarget(-699.4, 848.6, 700, 500)], written: [:])
-        #expect(ops == [.park(1, origin: CGPoint(x: -699, y: 849), size: size(700, 500))])
-    }
-
-    @Test func aParkEqualToTheWrittenOneIsSkipped() {
-        let target = parkTarget(-699, 848, 700, 500)
-        #expect(FramePlan.plan(targets: [1: target], written: [1: target]) == [])
-    }
-
-    @Test func aParkMovedWithTheSameSizeCarriesNoSize() {
-        let ops = FramePlan.plan(
-            targets: [1: parkTarget(1439, 848, 700, 500)], written: [1: parkTarget(-699, 848, 700, 500)])
-        #expect(ops == [.park(1, origin: CGPoint(x: 1439, y: 848), size: nil)])
-    }
-
-    @Test func aParkWithAnotherWrittenSizeCarriesTheSize() {
-        let ops = FramePlan.plan(
-            targets: [1: parkTarget(-699, 848, 700, 500)], written: [1: parkTarget(-599, 848, 600, 500)])
-        #expect(ops == [.park(1, origin: CGPoint(x: -699, y: 848), size: size(700, 500))])
-    }
-
-    @Test func aWindowParkedFromAFrameOfAnotherSizeCarriesTheSize() {
-        let ops = FramePlan.plan(
-            targets: [1: parkTarget(-699, 848, 700, 500)], written: [1: .frame(rect(16, 46, 696, 838))])
-        #expect(ops == [.park(1, origin: CGPoint(x: -699, y: 848), size: size(700, 500))])
-    }
-
-    @Test func aWindowParkedFromAFrameOfTheSameSizeCarriesNoSize() {
-        let ops = FramePlan.plan(
-            targets: [1: parkTarget(-699, 848, 700, 500)], written: [1: .frame(rect(16, 46, 700, 500))])
-        #expect(ops == [.park(1, origin: CGPoint(x: -699, y: 848), size: nil)])
-    }
-
     @Test func aWindowWithAWrittenEntryButNoTargetGetsNoOp() {
         let ops = FramePlan.plan(targets: [:], written: [9: .frame(rect(16, 46, 696, 838))])
         #expect(ops == [])
     }
 
-    @Test func parksComeFirstThenShrinkingFramesThenTheRestEachByWindow() {
+    @Test func shrinkingFramesComeFirstThenTheRestEachByWindow() {
         let targets: [WindowID: Target] = [
             6: .frame(rect(0, 0, 100, 100)),
-            5: parkTarget(-699, 848, 700, 500),
             4: .frame(rect(0, 0, 500, 500)),
-            3: parkTarget(-699, 848, 700, 500),
             2: .frame(rect(0, 0, 600, 600)),
             1: .frame(rect(0, 0, 400, 400)),
         ]
@@ -109,12 +67,12 @@ private func parkTarget(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) 
             1: .frame(rect(0, 0, 600, 600)),
         ]
         let ids = FramePlan.plan(targets: targets, written: written).map(opWindow)
-        #expect(ids == [3, 5, 1, 4, 2, 6])
+        #expect(ids == [1, 4, 2, 6])
     }
 
     private func opWindow(_ op: WindowOp) -> WindowID {
         switch op {
-        case .setFrame(let id, _), .park(let id, _, _): return id
+        case .setFrame(let id, _): return id
         }
     }
 }

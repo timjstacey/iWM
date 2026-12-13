@@ -12,13 +12,13 @@ public struct SpaceKey: Hashable, Sendable {
     }
 }
 
-/// A strip per Space, each display's viewport, and the active Space per display.
+/// A tile per Space, each display's viewport, and the active Space per display.
 public struct Workspaces: Equatable, Sendable {
     private var viewports: [String: Viewport] = [:]
-    private var strips: [SpaceKey: Strip] = [:]
+    private var tiles: [SpaceKey: Tile] = [:]
     private var active: [String: UInt64] = [:]
     private var pending: [SpaceKey: [PendingWindow]] = [:]
-    /// Minimum widths by window, kept when a window leaves its strip.
+    /// Minimum widths by window, kept when a window leaves its tile.
     public private(set) var minimumWidths: [WindowID: CGFloat] = [:]
 
     /// A window queued for a Space whose display has no viewport yet.
@@ -29,20 +29,15 @@ public struct Workspaces: Equatable, Sendable {
 
     public init() {}
 
-    /// Stores the viewport, refits that display's strips and applies the windows queued for it.
+    /// Stores the viewport and applies the windows queued for that display.
     public mutating func setViewport(_ viewport: Viewport, for display: String) {
         viewports[display] = viewport
-        for key in strips.keys where key.display == display {
-            strips[key]?.fit(in: viewport)
-        }
         applyPending(on: display)
     }
 
-    /// Records the window's minimum width and applies it if the window is in a strip with a viewport.
+    /// Records the window's minimum width; the layout of its tile uses it.
     public mutating func setMinimumWidth(_ width: CGFloat, for window: WindowID) {
         minimumWidths[window] = width
-        guard let key = space(of: window), let viewport = viewports[key.display] else { return }
-        strips[key]?.setMinimumWidth(width, for: window, in: viewport)
     }
 
     /// Windows queued per Space while its display has no viewport, in the order they will apply.
@@ -50,125 +45,116 @@ public struct Workspaces: Equatable, Sendable {
         pending.mapValues { $0.map(\.window) }
     }
 
-    /// Creates the Space's strip on first sight; other strips are untouched.
+    /// Creates the Space's tile on first sight; other tiles are untouched.
     public mutating func setActiveSpace(_ space: UInt64, on display: String) {
         active[display] = space
         let key = SpaceKey(display: display, space: space)
-        if strips[key] == nil { strips[key] = Strip() }
+        if tiles[key] == nil { tiles[key] = Tile() }
     }
 
     public func activeSpace(on display: String) -> UInt64? { active[display] }
 
-    public func strip(_ key: SpaceKey) -> Strip? { strips[key] }
+    public func tile(_ key: SpaceKey) -> Tile? { tiles[key] }
 
-    /// Every strip with its Space, active or not.
-    public var allStrips: [(key: SpaceKey, strip: Strip)] {
-        strips.map { (key: $0.key, strip: $0.value) }
+    /// Every tile with its Space, active or not.
+    public var allTiles: [(key: SpaceKey, tile: Tile)] {
+        tiles.map { (key: $0.key, tile: $0.value) }
     }
 
     public func viewport(for display: String) -> Viewport? { viewports[display] }
 
     public func space(of window: WindowID) -> SpaceKey? {
-        strips.first { $0.value.contains(window) }?.key
+        tiles.first { $0.value.contains(window) }?.key
     }
 
-    /// Inserts into the Space's strip (created on first sight). False if the display has no
-    /// viewport (the window is queued for it) or the window is already in any strip.
+    /// Inserts into the Space's tile (created on first sight). False if the display has no
+    /// viewport (the window is queued for it) or the window is already in any tile.
     @discardableResult
     public mutating func insert(_ window: WindowID, into key: SpaceKey) -> Bool {
         guard space(of: window) == nil else { return false }
-        guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: false, into: key) }
+        guard viewports[key.display] != nil else { return enqueue(window, isAppend: false, into: key) }
         dequeue(window)
-        var strip = strips[key] ?? Strip()
-        strip.insert(window, in: viewport, minimumWidth: minimumWidths[window] ?? 0)
-        strips[key] = strip
+        tiles[key, default: Tile()].insert(window)
         return true
     }
 
-    /// As `insert`, but at the right end of the strip, leaving its focus alone.
+    /// As `insert`, but leaving the tile's focus alone.
     @discardableResult
     public mutating func append(_ window: WindowID, into key: SpaceKey) -> Bool {
         guard space(of: window) == nil else { return false }
-        guard let viewport = viewports[key.display] else { return enqueue(window, isAppend: true, into: key) }
+        guard viewports[key.display] != nil else { return enqueue(window, isAppend: true, into: key) }
         dequeue(window)
-        var strip = strips[key] ?? Strip()
-        strip.append(window, in: viewport, minimumWidth: minimumWidths[window] ?? 0)
-        strips[key] = strip
+        tiles[key, default: Tile()].append(window)
         return true
     }
 
-    /// Removes the window from whichever strip holds it and returns that Space.
+    /// Removes the window from whichever tile holds it and returns that Space.
     @discardableResult
     public mutating func remove(_ window: WindowID) -> SpaceKey? {
         dequeue(window)
-        guard let key = space(of: window), let viewport = viewports[key.display] else { return nil }
-        strips[key]?.remove(window, in: viewport)
+        guard let key = space(of: window) else { return nil }
+        tiles[key]?.remove(window)
         return key
     }
 
-    /// `new` takes `old`'s place in whichever strip holds `old` and the Space is returned. Nil (no
-    /// change) if `old` is in no strip or `new` is in any strip. `old`'s minimum width carries over
+    /// `new` takes `old`'s place in whichever tile holds `old` and the Space is returned. Nil (no
+    /// change) if `old` is in no tile or `new` is in any tile. `old`'s minimum width carries over
     /// unless `new` has its own, which wins.
     @discardableResult
     public mutating func replace(_ old: WindowID, with new: WindowID) -> SpaceKey? {
-        guard let key = space(of: old), space(of: new) == nil, let viewport = viewports[key.display],
-            strips[key]?.replace(old, with: new, in: viewport) == true
+        guard let key = space(of: old), space(of: new) == nil, tiles[key]?.replace(old, with: new) == true
         else { return nil }
         if minimumWidths[new] == nil { minimumWidths[new] = minimumWidths[old] }
-        if let width = minimumWidths[new] { strips[key]?.setMinimumWidth(width, for: new, in: viewport) }
         return key
     }
 
-    /// Focuses the window in its strip, active Space or not. False if it is in no strip.
+    /// Focuses the window in its tile, active Space or not. False if it is in no tile.
     @discardableResult
     public mutating func focus(_ window: WindowID) -> Bool {
-        guard let key = space(of: window), let viewport = viewports[key.display] else { return false }
-        return strips[key]?.focus(window, in: viewport) ?? false
+        guard let key = space(of: window) else { return false }
+        return tiles[key]?.focus(window) ?? false
     }
 
-    public mutating func focusLeft(on display: String) {
+    /// Moves focus in the display's active tile.
+    public mutating func focus(_ direction: Direction, on display: String) {
         guard let (key, viewport) = activeKey(on: display) else { return }
-        strips[key]?.focusLeft(in: viewport)
+        tiles[key]?.focus(direction, viewport.orientation)
     }
 
-    public mutating func focusRight(on display: String) {
+    /// Moves the display's active tile's focused window.
+    public mutating func move(_ direction: Direction, on display: String) {
         guard let (key, viewport) = activeKey(on: display) else { return }
-        strips[key]?.focusRight(in: viewport)
+        tiles[key]?.move(direction, viewport.orientation)
     }
 
-    /// Maximises or restores the display's active strip's focused column.
-    public mutating func toggleMaximize(on display: String) {
-        guard let (key, viewport) = activeKey(on: display) else { return }
-        strips[key]?.toggleMaximize(in: viewport)
+    /// Moves an edge of the display's active tile's focused window by 5% of the viewport.
+    public mutating func resize(_ direction: Direction, on display: String) {
+        guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return }
+        guard let steps = Self.steps(for: tile, in: viewport) else { return }
+        tiles[key]?.resize(direction, viewport.orientation, ratioStep: steps.ratio, weightStep: steps.weight)
     }
 
-    /// Moves the display's active strip's focused column left.
-    public mutating func moveLeft(on display: String) {
-        guard let (key, viewport) = activeKey(on: display) else { return }
-        strips[key]?.moveLeft(in: viewport)
+    /// Sets or clears full screen for the display's active tile's focused window.
+    public mutating func toggleFullScreen(on display: String) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.toggleFullScreen()
     }
 
-    /// Moves the display's active strip's focused column right.
-    public mutating func moveRight(on display: String) {
-        guard let (key, viewport) = activeKey(on: display) else { return }
-        strips[key]?.moveRight(in: viewport)
-    }
-
-    /// Drops the Space's strip and returns its windows in strip order, for re-insertion.
+    /// Drops the Space's tile and returns its windows (master, then stack), for re-insertion.
     @discardableResult
     public mutating func removeSpace(_ key: SpaceKey) -> [WindowID] {
-        let windows = strips.removeValue(forKey: key)?.windows ?? []
+        let windows = tiles.removeValue(forKey: key)?.windows ?? []
         pending[key] = nil
         if active[key.display] == key.space { active[key.display] = nil }
         return windows
     }
 
-    /// Drops the display's viewport, active Space and strips; returns their windows (strips in
-    /// ascending Space order, then strip order). Empty for an unknown display.
+    /// Drops the display's viewport, active Space and tiles; returns their windows (tiles in
+    /// ascending Space order, each master then stack). Empty for an unknown display.
     @discardableResult
     public mutating func removeDisplay(_ display: String) -> [WindowID] {
-        let keys = strips.keys.filter { $0.display == display }.sorted { $0.space < $1.space }
-        var windows = keys.flatMap { strips.removeValue(forKey: $0)?.windows ?? [] }
+        let keys = tiles.keys.filter { $0.display == display }.sorted { $0.space < $1.space }
+        var windows = keys.flatMap { tiles.removeValue(forKey: $0)?.windows ?? [] }
         let queued = pending.keys.filter { $0.display == display }.sorted { $0.space < $1.space }
         windows += queued.flatMap { pending.removeValue(forKey: $0)?.map(\.window) ?? [] }
         viewports[display] = nil
@@ -180,8 +166,27 @@ public struct Workspaces: Equatable, Sendable {
     public var displays: [String] { viewports.keys.sorted() }
 
     public func layout(on display: String) -> Layout? {
-        guard let (key, viewport) = activeKey(on: display), let strip = strips[key] else { return nil }
-        return Solver.solve(strip, in: viewport)
+        guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return nil }
+        return Solver.solve(tile, in: viewport, orientation: viewport.orientation, minimumWidths: minimumWidths)
+    }
+
+    /// 5% of the viewport as a ratio step and a weight step for `tile`. Nil if the gaps leave
+    /// no room.
+    private static func steps(for tile: Tile, in viewport: Viewport) -> (ratio: Double, weight: Double)? {
+        let frame = viewport.frame, g = viewport.gap
+        let k = CGFloat(tile.stack.count)
+        guard k > 0 else { return nil }
+        switch viewport.orientation {
+        case .landscape:
+            let width = frame.width - 3 * g, height = frame.height - (k + 1) * g
+            guard width > 0, height > 0 else { return nil }
+            return (Double(0.05 * frame.width / width), Double(0.05 * frame.height / height))
+        case .portrait:
+            let height = frame.height - (k + 2) * g
+            guard height > 0 else { return nil }
+            let stackShare = CGFloat(1 - tile.ratio) * height
+            return (Double(0.05 * frame.height / height), Double(0.05 * frame.height / stackShare))
+        }
     }
 
     /// Queues the window for a Space without a viewport, moving it if it was queued elsewhere. Always false.
