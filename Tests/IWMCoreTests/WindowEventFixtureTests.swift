@@ -386,3 +386,84 @@ private func close(_ a: Double?, _ b: Double, tolerance: Double = 1e-6) -> Bool 
         #expect(close(settled().nextCheck(at: 107.9), 107.236156 + 1.5))
     }
 }
+
+// script-20261210-141238, Finder pid 1505, Space 1: cmd-T at 46911 ms, then close-tab at 48164 ms.
+// New tab: 1820 joins Space 1 at 47230.042; the old tab 1799 gets 816 at 47230.059 and 1326 at 47230.072;
+// 1820 is described at 47234.572. Close tab: 1799 joins at 48293.141, 1820 gets 816 and 1326 at
+// 48293.155 and .174, 1799 gets 815 at 48293.186, 1820 is closed at 48299.300.
+@Suite struct FinderTabFixtureTests {
+    private let events: [TimedEvent]
+    private let newTab: [TimedEvent]
+    private let closeTab: [TimedEvent]
+
+    init() throws {
+        events = try fixtureEvents("finder-tab-switch")
+        newTab = events.filter { $0.time < 48.0 }
+        closeTab = events.filter { $0.time > 48.0 }
+    }
+
+    /// Finder window 1799 is already a managed window on Space 1 when the recording starts.
+    private func finderRegistry() -> Registry {
+        var r = registry(topology: recordedTopology)
+        addWindow(&r, 1799, pid: 1505, space: 1)
+        return r
+    }
+
+    private func afterNewTab() -> Registry {
+        var r = finderRegistry()
+        _ = run(&r, newTab)
+        return r
+    }
+
+    @Test func newTabRemovesTheOldTabAndInsertsTheNewOne() {
+        var r = finderRegistry()
+        let all = intents(run(&r, newTab))
+        #expect(all == [.remove(1799), .insert(1820, into: laptopKey(1))])
+    }
+
+    @Test func newTabLeavesTheOldTabHiddenNotCarried() {
+        let r = afterNewTab()
+        #expect(r.windows[1799]?.isTabHidden == true)
+        #expect(r.windows[1799]?.isCarried == false)
+        #expect(r.windows[1799]?.placement == nil)
+    }
+
+    @Test func closeTabInsertsTheOldTabAndRemovesTheClosedOne() {
+        var r = afterNewTab()
+        let all = intents(run(&r, closeTab))
+        #expect(windowIntents(all, 1799) == [.insert(1799, into: laptopKey(1))])
+        #expect(windowIntents(all, 1820) == [.remove(1820)])
+        #expect(all.count == 2)
+    }
+
+    @Test func closeTabLeavesOnlyTheOldTabShown() {
+        var r = afterNewTab()
+        _ = run(&r, closeTab)
+        #expect(r.windows[1820] == nil)
+        #expect(r.windows[1799]?.isTabHidden == false)
+        #expect(r.windows[1799]?.isOrderedOut == false)
+        #expect(r.windows[1799]?.placement == laptopKey(1))
+    }
+
+    @Test func newTabIntentsCoalesceIntoOneReplace() {
+        var r = finderRegistry()
+        var ws = workspacesWithBothDisplays()
+        ws.apply([.insert(1799, into: laptopKey(1))])
+        let batch = intents(run(&r, newTab))
+        let coalesced = IntentBuffer.coalesce(batch, placement: { ws.space(of: $0) }, pid: { r.windows[$0]?.pid })
+        #expect(coalesced == [.replace(1799, with: 1820)])
+        ws.apply(coalesced)
+        #expect(ws.strip(laptopKey(1))?.windows == [1820])
+    }
+
+    /// The pids are read before the replay: the Registry has dropped 1820 by the time its close ends the batch.
+    @Test func closeTabIntentsCoalesceIntoOneReplace() {
+        var r = afterNewTab()
+        let pids = r.windows.mapValues(\.pid)
+        var ws = workspacesWithBothDisplays()
+        ws.apply([.insert(1820, into: laptopKey(1))])
+        let batch = intents(run(&r, closeTab))
+        let coalesced = IntentBuffer.coalesce(batch, placement: { ws.space(of: $0) }, pid: { pids[$0] })
+        #expect(coalesced == [.replace(1820, with: 1799)])
+    }
+}

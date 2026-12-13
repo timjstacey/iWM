@@ -13,7 +13,10 @@ public enum WindowEvent: Equatable, Sendable {
     case focused(WindowID)                                  // AX focused / main
     case titleChanged(WindowID, String)                     // AX title, debounced by the Tracker
     case minimised(WindowID)                                // AX minimized
-    case restored(WindowID)                                 // AX deminimized, or SkyLight 815 for a minimised window
+    case restored(WindowID)                                 // AX deminimized
+    case orderedOut(WindowID)                               // SkyLight 816
+    case orderedIn(WindowID)                                // SkyLight 815
+    case resizeRefused(WindowID)                            // FrameWriter: the first layout write missed
     // Apps
     case appLaunched(pid: Int32, bundleID: String?, name: String?)
     case appTerminated(pid: Int32)

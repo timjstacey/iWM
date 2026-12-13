@@ -87,6 +87,8 @@ private func skyLightEvent(
     case "space-win-created": return spaceID(row).map { .joinedSpace(wid, pid: pids[row.wid], space: $0) }
     case "space-win-destroyed": return spaceID(row).map { .leftSpace(wid, space: $0) }
     case "win-closed": return .gone(wid)
+    case "win-ordered-out": return .orderedOut(wid)
+    case "win-ordered-in": return .orderedIn(wid)
     case "win-moved": return .moved(wid, frame: nil)
     case "win-resized": return .resized(wid, frame: nil)
     case "c1327": return .transitionBegan(UInt32(littleEndian: payload(row), at: 0, count: 4))

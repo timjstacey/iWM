@@ -93,7 +93,7 @@ import IWMCore
             return "\(chord) in \(press.appName) — expected \(appName) · \(press.focus)"
         }
         switch press.binding.action {
-        case .focusColumnLeft: progress.focusSeen = true
+        case .focusColumnLeft, .focusColumnRight: progress.focusSeen = true
         case .moveColumnLeft: progress.moveSeen = true
         }
         if !progress.roles.contains(press.focus) { progress.roles.append(press.focus) }

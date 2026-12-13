@@ -1,0 +1,20 @@
+t_ms	src	kind	pid	wid	detail
+46915.456	slsc	c811	0	0	len=4 1c070000
+47049.147	ax	focused	1505	1820	
+47230.013	slsc	front-app	0	0	
+47230.042	slsc	space-win-created	0	1820	space=1
+47230.059	slsc	win-ordered-out	0	1799	
+47230.072	slsc	space-win-destroyed	0	1799	space=1
+47230.274	ax	main	1505	1820	
+47234.183	ax	resized	1505	1820	
+47234.298	ax	created	1505	1820	
+47234.592	ax	title	1505	1820	
+47234.693	ax	title	1505	1820	
+47234.572	axinfo	created	1505	1820	AXWindow/AXStandardWindow zoom "Recent"
+48183.524	ax	main	1505	1799	
+48286.560	ax	destroyed	1505	0	nowid
+48293.141	slsc	space-win-created	0	1799	space=1
+48293.162	slsc	win-ordered-out	0	1820	
+48293.174	slsc	space-win-destroyed	0	1820	space=1
+48293.186	slsc	win-ordered-in	0	1799	
+48299.300	slsc	win-closed	0	1820	

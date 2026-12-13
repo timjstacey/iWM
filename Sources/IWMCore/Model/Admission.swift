@@ -15,9 +15,11 @@ public struct Admission: Equatable, Sendable {
         case noZoomButton
         /// Layer is not 0.
         case layer(Int)
+        /// The first layout write missed even after the retry.
+        case resizeRefused
     }
 
-    /// Studio 3T goes here once its bundle ID is read.
+    /// Apps whose windows always float, by bundle ID. Empty until an app turns out to misbehave.
     public static let knownFloatingApps: Set<String> = []
 
     public var floatingApps: Set<String>

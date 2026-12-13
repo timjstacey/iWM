@@ -25,6 +25,7 @@ private func digitChords(_ modifiers: Modifiers) -> Set<KeyChord> {
 @Suite struct KeyCodeTests {
     @Test func letterAndArrowCodes() {
         #expect(KeyCode.h == 0x04)
+        #expect(KeyCode.l == 0x25)
         #expect(KeyCode.leftArrow == 123)
         #expect(KeyCode.rightArrow == 124)
     }
@@ -38,10 +39,11 @@ private func digitChords(_ modifiers: Modifiers) -> Set<KeyChord> {
     @Test func defaultsAreTheV1Table() {
         let expected: Set<Binding> = [
             Binding(KeyChord(KeyCode.h, meh), .focusColumnLeft),
+            Binding(KeyChord(KeyCode.l, meh), .focusColumnRight),
             Binding(KeyChord(KeyCode.h, hyper), .moveColumnLeft),
         ]
         #expect(Set(Bindings.defaults) == expected)
-        #expect(Bindings.defaults.count == 2)
+        #expect(Bindings.defaults.count == 3)
     }
 
     @Test func defaultsHaveNoProblems() {

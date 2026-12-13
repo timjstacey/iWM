@@ -9,6 +9,11 @@ public enum Side: Equatable, Sendable {
 public struct ParkedWindow: Equatable, Sendable {
     public var size: CGSize
     public var side: Side
+
+    public init(size: CGSize, side: Side) {
+        self.size = size
+        self.side = side
+    }
 }
 
 /// Every window of a strip is in exactly one of `frames` (shown) and `parked`.

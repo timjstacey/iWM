@@ -57,6 +57,7 @@ func windowIntents(_ intents: [LayoutIntent], _ wid: WindowID) -> [LayoutIntent]
     intents.filter {
         switch $0 {
         case .insert(let id, _), .remove(let id): return id == wid
+        case .replace(let old, with: let new): return old == wid || new == wid
         case .setActiveSpace, .removeSpace: return false
         }
     }

@@ -37,6 +37,13 @@ public struct Workspaces: Equatable, Sendable {
 
     public func strip(_ key: SpaceKey) -> Strip? { strips[key] }
 
+    /// Every strip with its Space, active or not.
+    public var allStrips: [(key: SpaceKey, strip: Strip)] {
+        strips.map { (key: $0.key, strip: $0.value) }
+    }
+
+    public func viewport(for display: String) -> Viewport? { viewports[display] }
+
     public func space(of window: WindowID) -> SpaceKey? {
         strips.first { $0.value.contains(window) }?.key
     }
@@ -58,6 +65,23 @@ public struct Workspaces: Equatable, Sendable {
         guard let key = space(of: window), let viewport = viewports[key.display] else { return nil }
         strips[key]?.remove(window, in: viewport)
         return key
+    }
+
+    /// `new` takes `old`'s place in whichever strip holds `old` and the Space is returned. Nil (no
+    /// change) if `old` is in no strip or `new` is in any strip.
+    @discardableResult
+    public mutating func replace(_ old: WindowID, with new: WindowID) -> SpaceKey? {
+        guard let key = space(of: old), space(of: new) == nil, let viewport = viewports[key.display],
+            strips[key]?.replace(old, with: new, in: viewport) == true
+        else { return nil }
+        return key
+    }
+
+    /// Focuses the window in its strip, active Space or not. False if it is in no strip.
+    @discardableResult
+    public mutating func focus(_ window: WindowID) -> Bool {
+        guard let key = space(of: window), let viewport = viewports[key.display] else { return false }
+        return strips[key]?.focus(window, in: viewport) ?? false
     }
 
     public mutating func focusLeft(on display: String) {

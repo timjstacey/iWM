@@ -4,7 +4,7 @@ A small macOS window manager that gives Niri's scrolling-column workflow: each n
 each display holds one horizontal strip of columns, and keyboard shortcuts move focus and columns
 along it. It runs with SIP on and needs only the Accessibility permission.
 
-Status: skeleton (menu-bar app and hotkeys; no tiling yet). Plan and progress:
+Status: M1 tiler working (tiling, Meh+H/L scrolling and Space-aware strips on every display). Plan and progress:
 `docs/plans/niri-tiler.md`.
 
 ## Requirements
@@ -32,6 +32,7 @@ scripts/run.sh                  # launch build/iWM.app; logs to logs/iwm-<time>.
 scripts/run.sh --print-trust    # print whether iWM has the Accessibility grant, then exit
 scripts/run.sh --hotkey-check   # guided check that iWM's hotkeys fire in each app
 scripts/run.sh --state-check    # guided check that "Dump state" matches the screen (phase 09)
+scripts/run.sh --tile-check     # guided hand run of the tiler on the laptop and the Dell (phase 10)
 ```
 
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps

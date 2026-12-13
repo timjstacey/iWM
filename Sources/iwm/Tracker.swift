@@ -2,8 +2,8 @@ import AppKit
 import ApplicationServices
 import IWMCore
 
-/// Turns raw signals into `WindowEvent`s, feeds them to the Registry and Settle, and logs the intents.
-/// Writes no window frames.
+/// Turns raw signals into `WindowEvent`s, feeds them to the Registry and Settle, logs the intents and
+/// hands them, and focus changes, to the Controller. Writes no window frames.
 @MainActor final class Tracker {
     private struct TrackedWindow {
         let pid: Int32
@@ -11,7 +11,8 @@ import IWMCore
     }
 
     private let skyLight: SkyLight?
-    private var registry = Registry()
+    private(set) var registry = Registry()
+    weak var controller: Controller?
     private var settle = Settle()
     private var windows: [WindowID: TrackedWindow] = [:]
     private var titleTasks: [WindowID: Task<Void, Never>] = [:]
@@ -47,7 +48,24 @@ import IWMCore
     }
 
     func dump() -> String {
-        registry.dump(displayNames: displayNames())
+        let names = displayNames()
+        return [registry.dump(displayNames: names), controller?.dumpStrips(displayNames: names)]
+            .compactMap { $0 }.joined(separator: "\n")
+    }
+
+    /// The AX element of a tracked window.
+    func element(of wid: WindowID) -> AXUIElement? {
+        windows[wid]?.element
+    }
+
+    /// When Settle will next be quiet (no Space transition or display change open); nil if it is now.
+    func nextQuietCheck(at time: Double) -> Double? {
+        settle.nextCheck(at: time)
+    }
+
+    /// An event from the Controller (the first-resize rule).
+    func apply(_ event: WindowEvent) {
+        feed(event)
     }
 
     // MARK: Startup
@@ -100,14 +118,15 @@ import IWMCore
         case .windowClosed(let raw): close(WindowID(raw))
         case .windowMoved(let raw): feedIfKnown(WindowID(raw)) { .moved($0, frame: nil) }
         case .windowResized(let raw): feedIfKnown(WindowID(raw)) { .resized($0, frame: nil) }
-        case .windowOrderedIn(let raw): restoreIfMinimised(WindowID(raw))
+        case .windowOrderedIn(let raw): feedIfKnown(WindowID(raw)) { .orderedIn($0) }
+        case .windowOrderedOut(let raw): feedIfKnown(WindowID(raw)) { .orderedOut($0) }
         case .joinedSpace(let raw, let space): joined(WindowID(raw), space: space)
         case .leftSpace(let raw, let space): feed(.leftSpace(WindowID(raw), space: space))
         case .transitionBegan(let id): feed(.transitionBegan(id))
         case .transitionEnded(let id): feed(.transitionEnded(id))
         case .spaceBecameActive(let space): activeSpaceChanged(space)
         case .displayReconfigurationBegan: displaySignal(.displayReconfigurationBegan)
-        case .windowCrossedDisplay, .windowOrderedOut: break
+        case .windowCrossedDisplay: break
         }
     }
 
@@ -203,11 +222,6 @@ import IWMCore
     private func feedIfKnown(_ wid: WindowID, _ event: (WindowID) -> WindowEvent) {
         guard registry.windows[wid] != nil else { return }
         feed(event(wid))
-    }
-
-    private func restoreIfMinimised(_ wid: WindowID) {
-        guard registry.windows[wid]?.isMinimised == true else { return }
-        feed(.restored(wid))
     }
 
     private func debounceTitle(_ wid: WindowID) {
@@ -342,16 +356,33 @@ import IWMCore
             describe(record.id)
         }
         attachWindowsOnCurrentSpaces()
+        controller?.displaysChanged()
     }
 
     // MARK: Events
 
     private func feed(_ event: WindowEvent) {
         settle.record(event, at: ProcessInfo.processInfo.systemUptime)
+        let focusedBefore = registry.focused
+        let decisionsBefore = registry.windows.mapValues(\.decision)
         let intents = registry.apply(event)
         if let text = Self.summary(of: event) { log("event \(text)") }
         for intent in intents { log("intent \(intent)") }
+        logFloats(since: decisionsBefore)
         syncSubscriptions()
+        controller?.intents(intents)
+        if let focused = registry.focused, focused != focusedBefore { controller?.focused(focused) }
+    }
+
+    /// Logs each window that now floats and did not before. A refused resize is logged by the Controller.
+    private func logFloats(since before: [WindowID: Admission.Decision?]) {
+        for record in registry.windows.values.sorted(by: { $0.id < $1.id }) {
+            guard case .float(let reason)? = record.decision, before[record.id] != .some(record.decision),
+                reason != .resizeRefused
+            else { continue }
+            let app = registry.apps[record.pid]?.name ?? "pid \(record.pid)"
+            log("float \(record.id.raw) \(app): \(reason)")
+        }
     }
 
     /// Keeps the SkyLight per-window subscription equal to the tracked windows.
@@ -385,11 +416,8 @@ import IWMCore
     private func displayNames() -> [String: String] {
         var names: [String: String] = [:]
         for screen in NSScreen.screens {
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
-            else { continue }
-            let key = CFUUIDCreateString(nil, uuid) as String
-            names[key] = CGDisplayIsBuiltin(number.uint32Value) != 0 ? "laptop" : screen.localizedName
+            guard let id = screen.displayID, let uuid = screen.displayUUID else { continue }
+            names[uuid] = CGDisplayIsBuiltin(id) != 0 ? "laptop" : screen.localizedName
         }
         return names
     }

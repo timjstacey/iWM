@@ -131,6 +131,16 @@ public struct Strip: Equatable, Sendable {
         return true
     }
 
+    /// `new` takes `old`'s place in its column (same index and width); the focus index stays.
+    /// False (no change) if `old` is absent or `new` is already in the strip.
+    @discardableResult
+    public mutating func replace(_ old: WindowID, with new: WindowID, in viewport: Viewport) -> Bool {
+        guard let index = columnIndex(of: old), !contains(new) else { return false }
+        columns[index].windows = columns[index].windows.map { $0 == old ? new : $0 }
+        settle(in: viewport)
+        return true
+    }
+
     /// Re-applies the scroll rule after the viewport changed.
     public mutating func fit(in viewport: Viewport) {
         settle(in: viewport)

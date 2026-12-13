@@ -105,14 +105,15 @@ import AppKit
             width: size.width, height: size.height)
     }
 
-    /// The built-in display, else the main one.
+    /// The built-in display, else the menu-bar display. Not `NSScreen.main`: that follows the key
+    /// window, so with the lid closed the HUD would jump between displays.
     private static func hudScreen() -> NSScreen? {
         let builtIn = NSScreen.screens.first { screen in
             guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             else { return false }
             return CGDisplayIsBuiltin(id) != 0
         }
-        return builtIn ?? NSScreen.main
+        return builtIn ?? NSScreen.screens.first
     }
 }
 

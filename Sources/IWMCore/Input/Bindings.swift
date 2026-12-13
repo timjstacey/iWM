@@ -17,6 +17,7 @@ public struct Modifiers: OptionSet, Hashable, Sendable {
 /// Virtual key codes (ANSI layout).
 public enum KeyCode {
     public static let h: UInt16 = 0x04
+    public static let l: UInt16 = 0x25
     public static let leftArrow: UInt16 = 123
     public static let rightArrow: UInt16 = 124
     /// Keys 1 through 9, in order.
@@ -48,6 +49,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 
     private var keyName: String {
         if key == KeyCode.h { return "H" }
+        if key == KeyCode.l { return "L" }
         if key == KeyCode.leftArrow { return "←" }
         if key == KeyCode.rightArrow { return "→" }
         if let index = KeyCode.digits.firstIndex(of: key) { return String(index + 1) }
@@ -58,6 +60,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// Things a hotkey can do.
 public enum Action: Hashable, Sendable {
     case focusColumnLeft
+    case focusColumnRight
     case moveColumnLeft
 }
 
@@ -82,6 +85,7 @@ public enum Bindings {
     /// The v1 binding table.
     public static let defaults: [Binding] = [
         Binding(KeyChord(KeyCode.h, .meh), .focusColumnLeft),
+        Binding(KeyChord(KeyCode.l, .meh), .focusColumnRight),
         Binding(KeyChord(KeyCode.h, .hyper), .moveColumnLeft),
     ]
 

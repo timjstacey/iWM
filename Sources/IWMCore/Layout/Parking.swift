@@ -70,6 +70,21 @@ public func parkingSpot(displays: [DisplayGeom], home: Int, size: CGSize, sliver
     return best?.spot
 }
 
+/// The spot to ask for on a window's first park, to learn its title band: a bottom spot's x with
+/// y one point above the home display's bottom edge (WindowServer clamps it to maxY − band, and the
+/// read-back gives the band). Nil when `spot` is not a bottom spot.
+public func titleBandProbe(spot: CGPoint, home: DisplayGeom, defaultBand: CGFloat = 52) -> CGPoint? {
+    let bottom = home.frame.maxY
+    guard abs(spot.y - (bottom - defaultBand)) < 0.5 else { return nil }
+    return CGPoint(x: spot.x, y: bottom - 1)
+}
+
+/// The title band a probe revealed: the home display's bottom edge minus where the window landed,
+/// clamped to 1...200.
+public func learnedTitleBand(home: DisplayGeom, landedY: CGFloat) -> CGFloat {
+    min(max(home.frame.maxY - landedY, 1), 200)
+}
+
 /// Where to put a parked column's window: the parking spot's origin or, when the display is boxed
 /// in, on screen at the strip's edge on the column's `side`.
 public func parkedOrigin(size: CGSize, side: Side, displays: [DisplayGeom], home: Int,

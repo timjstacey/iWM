@@ -12,7 +12,9 @@ struct HotkeyPress {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotkeyCheckEnabled: Bool
-    private let stateCheckEnabled: Bool
+    /// The hotkey and state checks run on an untiled desktop.
+    private let tilingEnabled: Bool
+    private let guidedCheck: (name: String, steps: [CheckStep])?
     private var stateCheck: StateCheck?
     private let hotkeys = HotkeyCenter()
     private let hud = Hud()
@@ -21,6 +23,7 @@ struct HotkeyPress {
     private var trusted = false
     private var paused = false
     private let tracker: Tracker
+    private let controller: Controller
     private let skyLightMissing: [String]
 
     private let trustItem = NSMenuItem()
@@ -28,9 +31,16 @@ struct HotkeyPress {
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
 
-    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool) {
+    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
-        self.stateCheckEnabled = stateCheckEnabled
+        tilingEnabled = !hotkeyCheckEnabled && !stateCheckEnabled
+        if stateCheckEnabled {
+            guidedCheck = ("state-check", StateCheck.stateSteps)
+        } else if tileCheckEnabled {
+            guidedCheck = ("tile-check", StateCheck.tileSteps)
+        } else {
+            guidedCheck = nil
+        }
         switch SkyLight.load() {
         case .loaded(let skyLight):
             tracker = Tracker(skyLight: skyLight)
@@ -39,6 +49,8 @@ struct HotkeyPress {
             tracker = Tracker(skyLight: nil)
             skyLightMissing = names
         }
+        controller = Controller(tracker: tracker)
+        tracker.controller = controller
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -59,6 +71,7 @@ struct HotkeyPress {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller.shutdown()
         hotkeys.unregisterAll()
     }
 
@@ -103,7 +116,7 @@ struct HotkeyPress {
         menu.addItem(makeItem("Hide state dump", #selector(hideDump)))
         menu.addItem(lastHotkeyItem)
         if hotkeyCheckEnabled { menu.addItem(makeItem("Skip check step", #selector(skipCheckStep))) }
-        if stateCheckEnabled {
+        if guidedCheck != nil {
             menu.addItem(makeItem("Next check step", #selector(nextStateStep)))
             menu.addItem(makeItem("Mark mismatch", #selector(markStateMismatch)))
         }
@@ -134,6 +147,7 @@ struct HotkeyPress {
         paused.toggle()
         pauseItem.title = paused ? "Resume" : "Pause"
         log(paused ? "paused" : "resumed")
+        controller.setPaused(paused)
     }
 
     @objc private func dumpState() {
@@ -188,13 +202,14 @@ struct HotkeyPress {
 
     private func startTrackerIfTrusted() {
         guard trusted else { return }
+        if tilingEnabled { controller.start() }
         tracker.start()
         startStateCheck()
     }
 
     private func startStateCheck() {
-        guard stateCheckEnabled, stateCheck == nil else { return }
-        let check = StateCheck(hud: hud) { [tracker] in tracker.dump() }
+        guard let guidedCheck, stateCheck == nil else { return }
+        let check = StateCheck(name: guidedCheck.name, steps: guidedCheck.steps, hud: hud) { [tracker] in tracker.dump() }
         stateCheck = check
         hotkeys.registerChord(StateCheck.advanceChord) { check.advance() }
         hotkeys.registerChord(StateCheck.mismatchChord) { check.markMismatch() }
@@ -214,6 +229,7 @@ struct HotkeyPress {
         lastHotkeyItem.title = "Last hotkey: \(binding.chord) in \(press.appName)"
         let flash = hotkeyCheck?.record(press) ?? "\(binding.chord) in \(press.appName) · \(press.focus)"
         hud.flash(flash)
+        if tilingEnabled { controller.perform(binding.action) }
     }
 
     private func startHotkeyCheck() {

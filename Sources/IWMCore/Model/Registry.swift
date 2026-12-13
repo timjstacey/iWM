@@ -6,6 +6,8 @@ public enum LayoutIntent: Equatable, Sendable {
     case remove(WindowID)
     case setActiveSpace(UInt64, on: String)
     case removeSpace(SpaceKey)
+    /// `new` takes `old`'s column (a tab handover).
+    case replace(WindowID, with: WindowID)
 }
 
 extension Workspaces {
@@ -17,6 +19,7 @@ extension Workspaces {
             case .remove(let window): remove(window)
             case .setActiveSpace(let space, let display): setActiveSpace(space, on: display)
             case .removeSpace(let key): removeSpace(key)
+            case .replace(let old, let new): replace(old, with: new)
             }
         }
     }
@@ -39,6 +42,12 @@ public struct WindowRecord: Equatable, Sendable {
     public var facts: WindowFacts?
     public var decision: Admission.Decision?
     public var isMinimised: Bool
+    /// After 816, until 815.
+    public var isOrderedOut: Bool
+    /// A background tab: 816, then 1326 for its own Space. Until the next 1325.
+    public var isTabHidden: Bool
+    /// The first layout write missed; the window floats for good.
+    public var isResizeRefused: Bool
     public var title: String?
     public var frame: CGRect?
     /// The strip the emitted intents put it in.
@@ -87,7 +96,10 @@ public struct Registry: Equatable, Sendable {
         case .focused(let window): if windows[window] != nil { focused = window }
         case .titleChanged(let window, let title): windows[window]?.title = title
         case .minimised(let window): windows[window]?.isMinimised = true
-        case .restored(let window): windows[window]?.isMinimised = false
+        case .restored(let window): restored(window)
+        case .orderedOut(let window): windows[window]?.isOrderedOut = true
+        case .orderedIn(let window): orderedIn(window)
+        case .resizeRefused(let window): resizeRefused(window)
         case .appLaunched(let pid, let bundleID, let name): appLaunched(pid, bundleID: bundleID, name: name)
         case .appTerminated(let pid): appTerminated(pid)
         case .appActivated(let pid): frontApp = pid
@@ -101,7 +113,8 @@ public struct Registry: Equatable, Sendable {
 
     private mutating func create(_ window: WindowID, pid: Int32, space: UInt64?) {
         windows[window] = WindowRecord(
-            id: window, pid: pid, space: space, isCarried: false, isMinimised: false)
+            id: window, pid: pid, space: space, isCarried: false, isMinimised: false,
+            isOrderedOut: false, isTabHidden: false, isResizeRefused: false)
     }
 
     private mutating func appeared(_ window: WindowID, pid: Int32, space: UInt64?) {
@@ -116,12 +129,36 @@ public struct Registry: Equatable, Sendable {
         }
         windows[window]?.space = space
         windows[window]?.isCarried = false
+        windows[window]?.isTabHidden = false
+        windows[window]?.isOrderedOut = false
     }
 
-    /// A 1326 for the window's own Space marks a carry; any other is the old-after-new order of Mission Control.
+    private mutating func restored(_ window: WindowID) {
+        windows[window]?.isMinimised = false
+        windows[window]?.isOrderedOut = false
+    }
+
+    /// A 1326 for the window's own Space marks a carry, or a hidden tab when the window was ordered
+    /// out first; any other is the old-after-new order of Mission Control.
     private mutating func leftSpace(_ window: WindowID, space: UInt64) {
-        guard windows[window]?.space == space else { return }
+        guard let record = windows[window], record.space == space else { return }
+        if record.isOrderedOut {
+            windows[window]?.isTabHidden = true
+            return
+        }
         windows[window]?.isCarried = true
+    }
+
+    private mutating func orderedIn(_ window: WindowID) {
+        windows[window]?.isOrderedOut = false
+        windows[window]?.isTabHidden = false
+        windows[window]?.isMinimised = false
+    }
+
+    private mutating func resizeRefused(_ window: WindowID) {
+        guard windows[window] != nil else { return }
+        windows[window]?.isResizeRefused = true
+        windows[window]?.decision = .float(.resizeRefused)
     }
 
     private mutating func remove(_ window: WindowID) {
@@ -164,7 +201,7 @@ public struct Registry: Equatable, Sendable {
 
     /// Decides when there is no decision yet, or when the read is not from a minimised or hidden window.
     private mutating func redecide(_ window: WindowID) {
-        guard let record = windows[window], let facts = record.facts else { return }
+        guard let record = windows[window], let facts = record.facts, !record.isResizeRefused else { return }
         let app = apps[record.pid]
         let isStable = !record.isMinimised && app?.isHidden != true
         guard record.decision == nil || isStable else { return }
@@ -179,6 +216,7 @@ public struct Registry: Equatable, Sendable {
     }
 
     private func placement(of record: WindowRecord) -> SpaceKey? {
+        if record.isTabHidden { return nil }
         if record.isCarried { return record.placement }
         guard record.decision == .manage, !record.isMinimised, record.facts?.isFullScreen == false,
             let space = record.space, let key = spaceKey(for: space),
@@ -259,6 +297,7 @@ public struct Registry: Equatable, Sendable {
         let label = app?.name ?? app?.bundleID ?? "pid \(record.pid)"
         var line = "    \(record.id.raw) \(label) \(decisionText(record.decision))"
         if record.isMinimised { line += " minimised" }
+        if record.isTabHidden { line += " hidden tab" }
         if record.isCarried { line += " carried" }
         return line + " \"\(record.title ?? "")\""
     }
@@ -278,6 +317,7 @@ public struct Registry: Equatable, Sendable {
         case .subrole(let subrole): return "subrole \(subrole ?? "-")"
         case .noZoomButton: return "no zoom button"
         case .layer(let layer): return "layer \(layer)"
+        case .resizeRefused: return "resize refused"
         }
     }
 }
@@ -288,7 +328,8 @@ private extension WindowEvent {
         switch self {
         case .appeared(let window, _, _), .joinedSpace(let window, _, _), .leftSpace(let window, _),
             .gone(let window), .described(let window, _), .moved(let window, _), .resized(let window, _),
-            .focused(let window), .titleChanged(let window, _), .minimised(let window), .restored(let window):
+            .focused(let window), .titleChanged(let window, _), .minimised(let window), .restored(let window),
+            .orderedOut(let window), .orderedIn(let window), .resizeRefused(let window):
             return window
         default:
             return nil
