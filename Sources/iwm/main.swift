@@ -14,6 +14,7 @@ application.setActivationPolicy(.accessory)
 let delegate = AppDelegate(
     hotkeyCheckEnabled: arguments.contains("--hotkey-check"), stateCheckEnabled: arguments.contains("--state-check"),
     tileCheckEnabled: arguments.contains("--tile-check"), displayCheckEnabled: arguments.contains("--display-check"),
-    widthCheckEnabled: arguments.contains("--width-check"))
+    widthCheckEnabled: arguments.contains("--width-check"),
+    borderCheckEnabled: arguments.contains("--border-check"))
 application.delegate = delegate
 application.run()

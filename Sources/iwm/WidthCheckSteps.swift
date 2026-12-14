@@ -36,10 +36,8 @@ extension StateCheck {
             panel: "Open windows (Cmd+N) until the stack has 6 or more: they get short, none floats "
                 + "(the log may show `height miss`). Hyper+N."),
         CheckStep(
-            spoken: "System Settings. Note whether it tiles or floats, and what the log says: minimum width, float "
-                + "too wide, resize refused, or height miss. Press Hyper N.",
-            panel: "System Settings (fixed width 740 pt): note whether it tiles or floats, and the log line: "
-                + "`minimum width`, `float … too wide`, `resize refused` or `height miss`. Hyper+N."),
+            spoken: "System Settings. It should float where it is and take no place in the stack. Press Hyper N.",
+            panel: "System Settings: it floats (always, by app rule) and takes no place in the stack. Hyper+N."),
         CheckStep(
             spoken: "Done. Quit iWM from the menu bar. Windows should stay where they are.",
             panel: "Done. Quit iWM from the menu bar: windows stay where they are. "

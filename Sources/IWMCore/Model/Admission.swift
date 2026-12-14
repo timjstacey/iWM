@@ -19,8 +19,9 @@ public struct Admission: Equatable, Sendable {
         case resizeRefused
     }
 
-    /// Apps whose windows always float, by bundle ID. Empty until an app turns out to misbehave.
-    public static let knownFloatingApps: Set<String> = []
+    /// Apps whose windows always float, by bundle ID: apps that turned out to misbehave when tiled.
+    /// System Settings keeps a fixed width and does not take a stack slot (user decision 2026-12-14).
+    public static let knownFloatingApps: Set<String> = ["com.apple.systempreferences"]
 
     public var floatingApps: Set<String>
 

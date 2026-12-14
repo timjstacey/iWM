@@ -7,6 +7,7 @@ enum SkyLightSignal {
     case windowCrossedDisplay(UInt32)        // 805
     case windowMoved(UInt32)                 // 806
     case windowResized(UInt32)               // 807
+    case windowReordered(UInt32)             // 808
     case windowOrderedIn(UInt32)             // 815
     case windowOrderedOut(UInt32)            // 816
     case joinedSpace(wid: UInt32, space: UInt64)  // 1325
@@ -17,7 +18,7 @@ enum SkyLightSignal {
     case displayReconfigurationBegan         // 1512, 100, 101
 
     /// Every code the Tracker listens for.
-    static let codes: [UInt32] = [804, 805, 806, 807, 815, 816, 1325, 1326, 1327, 1328, 1329, 1512, 100, 101]
+    static let codes: [UInt32] = [804, 805, 806, 807, 808, 815, 816, 1325, 1326, 1327, 1328, 1329, 1512, 100, 101]
 
     /// Nil for a code or a payload this decoder does not use (a short payload, a 1329 without the flag).
     init?(type: UInt32, data: UnsafeMutableRawPointer?, length: UInt32) {
@@ -27,6 +28,7 @@ enum SkyLightSignal {
         case 805: self = .windowCrossedDisplay(payload.u32(at: 0) ?? 0)
         case 806: self = .windowMoved(payload.u32(at: 0) ?? 0)
         case 807: self = .windowResized(payload.u32(at: 0) ?? 0)
+        case 808: self = .windowReordered(payload.u32(at: 0) ?? 0)
         case 815: self = .windowOrderedIn(payload.u32(at: 0) ?? 0)
         case 816: self = .windowOrderedOut(payload.u32(at: 0) ?? 0)
         case 1325, 1326:
@@ -75,6 +77,22 @@ struct SkyLight: Sendable {
     private typealias RequestNotifications = @convention(c) (Int32, UnsafePointer<UInt32>?, Int32) -> Int32
     private typealias CopyDisplaySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
     private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private typealias GetWindowBounds = @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
+
+    /// The functions that read a window's corner radius (research/15-borders); all or none.
+    private struct RadiusReader {
+        typealias QueryWindows = @convention(c) (Int32, CFArray, UInt32) -> Unmanaged<CFTypeRef>?
+        typealias CopyWindows = @convention(c) (CFTypeRef) -> Unmanaged<CFTypeRef>?
+        typealias Advance = @convention(c) (CFTypeRef) -> Bool
+        typealias GetWindowID = @convention(c) (CFTypeRef) -> UInt32
+        typealias GetRadii = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+
+        let query: QueryWindows
+        let copyWindows: CopyWindows
+        let advance: Advance
+        let windowID: GetWindowID
+        let radii: GetRadii
+    }
 
     private static let path = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
     private static let names = [
@@ -90,6 +108,9 @@ struct SkyLight: Sendable {
     private let requestNotifications: RequestNotifications
     private let copyDisplaySpaces: CopyDisplaySpaces
     private let copySpacesForWindows: CopySpacesForWindows
+    /// Optional: a missing symbol leaves the borders to their fallbacks, never SkyLight `.missing`.
+    private let getWindowBounds: GetWindowBounds?
+    private let radiusReader: RadiusReader?
 
     static func load() -> SkyLightLoad {
         guard let handle = dlopen(path, RTLD_NOW) else { return .missing(names) }
@@ -109,7 +130,23 @@ struct SkyLight: Sendable {
         guard let main, let register, let request, let spaces, let displays else { return .missing(missing) }
         return .loaded(SkyLight(
             connection: main(), registerNotify: register, requestNotifications: request,
-            copyDisplaySpaces: displays, copySpacesForWindows: spaces))
+            copyDisplaySpaces: displays, copySpacesForWindows: spaces,
+            getWindowBounds: optional(handle, "SLSGetWindowBounds", as: GetWindowBounds.self),
+            radiusReader: radiusReader(handle)))
+    }
+
+    private static func optional<T>(_ handle: UnsafeMutableRawPointer, _ name: String, as type: T.Type) -> T? {
+        dlsym(handle, name).map { unsafeBitCast($0, to: type) }
+    }
+
+    private static func radiusReader(_ handle: UnsafeMutableRawPointer) -> RadiusReader? {
+        guard let query = optional(handle, "SLSWindowQueryWindows", as: RadiusReader.QueryWindows.self),
+            let copyWindows = optional(handle, "SLSWindowQueryResultCopyWindows", as: RadiusReader.CopyWindows.self),
+            let advance = optional(handle, "SLSWindowIteratorAdvance", as: RadiusReader.Advance.self),
+            let windowID = optional(handle, "SLSWindowIteratorGetWindowID", as: RadiusReader.GetWindowID.self),
+            let radii = optional(handle, "SLSWindowIteratorGetResolvedCornerRadii", as: RadiusReader.GetRadii.self)
+        else { return nil }
+        return RadiusReader(query: query, copyWindows: copyWindows, advance: advance, windowID: windowID, radii: radii)
     }
 
     /// Registers `proc` for one code on the connection channel. False when SkyLight refuses.
@@ -128,6 +165,25 @@ struct SkyLight: Sendable {
         guard let result = copySpacesForWindows(connection, Self.allSpaces, numbers)?.takeRetainedValue() as? [NSNumber]
         else { return [] }
         return result.map(\.uint64Value)
+    }
+
+    /// The window's frame in top-left global coordinates; nil when the read or the symbol is missing.
+    func bounds(of wid: UInt32) -> CGRect? {
+        guard let getWindowBounds else { return nil }
+        var rect = CGRect.zero
+        return getWindowBounds(connection, wid, &rect) == 0 ? rect : nil
+    }
+
+    /// The window's first resolved corner radius; nil when the read or a symbol is missing. The
+    /// results are "Get" functions that JankyBorders releases, so they are taken retained.
+    func cornerRadius(of wid: UInt32) -> CGFloat? {
+        guard let reader = radiusReader,
+            let query = reader.query(connection, [wid] as CFArray, 0)?.takeRetainedValue(),
+            let iterator = reader.copyWindows(query)?.takeRetainedValue(),
+            reader.advance(iterator), reader.windowID(iterator) == wid,
+            let radii = reader.radii(iterator)?.takeRetainedValue() as? [NSNumber], let first = radii.first
+        else { return nil }
+        return CGFloat(first.doubleValue)
     }
 
     /// Every display's Spaces; nil when the read fails.

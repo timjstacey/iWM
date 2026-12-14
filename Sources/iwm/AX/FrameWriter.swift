@@ -66,7 +66,7 @@ private final class Epoch: @unchecked Sendable {
     }
 }
 
-/// Writes window frames over AX, one serial queue per pid, so a hung app never blocks the main
+/// Writes window frames over AX on each app's queue, so a hung app never blocks the main
 /// actor or another app. Results come back on the main actor through `onResult`.
 @MainActor final class FrameWriter {
     /// An app's queue. `isSlow` (logged once, when the app first times out) is touched only on `queue`.
@@ -77,14 +77,15 @@ private final class Epoch: @unchecked Sendable {
         var latest: [WindowID: UInt64] = [:]
         let epoch: Epoch
 
-        init(pid: Int32, epoch: Epoch) {
+        init(queue: DispatchQueue, epoch: Epoch) {
+            self.queue = queue
             self.epoch = epoch
-            queue = DispatchQueue(label: "iwm.ax.\(pid)")
         }
     }
 
     var onResult: ((WriteResult) -> Void)?
 
+    private let axQueues: AXQueues
     private var queues: [Int32: AppQueue] = [:]
     private var generation: UInt64 = 0
     /// The newest submitted generation per window, for telling a stale result from a superseded one.
@@ -92,6 +93,10 @@ private final class Epoch: @unchecked Sendable {
     private let epoch = Epoch()
 
     nonisolated private static let retryDelay: DispatchTimeInterval = .milliseconds(500)
+
+    init(queues: AXQueues) {
+        axQueues = queues
+    }
 
     /// Queues the app's ops, in order: enhanced UI off, the ops, enhanced UI back.
     func submit(_ submitted: [WriteJob], pid: Int32) {
@@ -168,7 +173,7 @@ private final class Epoch: @unchecked Sendable {
 
     private func appQueue(_ pid: Int32) -> AppQueue {
         if let existing = queues[pid] { return existing }
-        let created = AppQueue(pid: pid, epoch: epoch)
+        let created = AppQueue(queue: axQueues.queue(for: pid), epoch: epoch)
         queues[pid] = created
         return created
     }

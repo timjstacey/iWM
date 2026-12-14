@@ -11,6 +11,7 @@ import IWMCore
     }
 
     private let skyLight: SkyLight?
+    private let queues: AXQueues
     private(set) var registry = Registry()
     weak var controller: Controller?
     private var settle = Settle()
@@ -22,6 +23,10 @@ import IWMCore
     private var missLogged: Set<WindowID> = []
     private var unreadLogged: Set<WindowID> = []
     private var subscribed: Set<WindowID> = []
+    /// Counts activations, so a focused-window read that comes back after a later one is dropped.
+    private var activationGeneration = 0
+    /// Counts focused-window observations, so a read that started before a newer one is dropped.
+    private var focusGeneration = 0
     private(set) var isStarted = false
 
     private lazy var observer = AppObserver(skyLight: skyLight) { [weak self] in self?.handle($0) }
@@ -30,8 +35,9 @@ import IWMCore
     private static let unreadableRetryDelay: Duration = .milliseconds(200)
     private static let lateElementDelay: Duration = .milliseconds(50)
 
-    init(skyLight: SkyLight?) {
+    init(skyLight: SkyLight?, queues: AXQueues) {
         self.skyLight = skyLight
+        self.queues = queues
     }
 
     /// Registers the sources, then reads the Spaces, the running apps and their windows.
@@ -67,10 +73,24 @@ import IWMCore
 
     /// The app came to the front: its activation, then its focused window. AX sends no focused-window
     /// change when the app's own focused window stays the same, so without the read the Registry's
-    /// focus would stay on the previous app's window (or nil after launch).
+    /// focus would stay on the previous app's window (or nil after launch). The read runs on the
+    /// app's queue; its result is dropped when a later activation came meanwhile.
     private func activated(_ pid: Int32) {
         feed(.appActivated(pid: pid))
-        if let element = AXWindow.focusedWindow(of: pid), let wid = AXWindow.windowID(element) { feed(.focused(wid)) }
+        activationGeneration += 1
+        let generation = activationGeneration
+        let focusAtStart = focusGeneration
+        queues.readFocusedWindow(pid: pid) { [weak self] wid in
+            guard let self, generation == activationGeneration, focusAtStart == focusGeneration else { return }
+            focusObserved(wid)
+            if let wid { feed(.focused(wid)) }
+        }
+    }
+
+    /// Reports the window macOS has focused (nil when none) to the Controller.
+    private func focusObserved(_ wid: WindowID?) {
+        focusGeneration += 1
+        controller?.macFocusChanged(wid)
     }
 
     /// An event from the Controller (the first-resize rule).
@@ -113,11 +133,13 @@ import IWMCore
         case .ax(let kind, let pid, let element): handle(kind, pid: pid, element: element)
         case .appLaunched(let app): launchAndObserve(app)
         case .appTerminated(let pid): terminate(pid)
-        case .appActivated(let pid): if isKnownOrLaunched(pid) { activated(pid) }
+        case .appActivated(let pid): if isKnownOrLaunched(pid) { activated(pid) } else { unobservedActivated() }
         case .appHidden(let pid): feed(.appHidden(pid: pid))
         case .appShown(let pid): if isKnownOrLaunched(pid) { feed(.appShown(pid: pid)) }
         case .observerReady(let pid): observerReady(pid)
-        case .activeSpaceDidChange: refreshTopology()
+        case .activeSpaceDidChange:
+            refreshTopology()
+            controller?.spaceTransitionChanged()
         case .displayBegan: displaySignal(.displayReconfigurationBegan)
         case .displayEnded: displaySignal(.displayReconfigurationEnded)
         }
@@ -126,21 +148,38 @@ import IWMCore
     private func handle(_ signal: SkyLightSignal) {
         switch signal {
         case .windowClosed(let raw): close(WindowID(raw))
-        case .windowMoved(let raw): feedIfKnown(WindowID(raw)) { .moved($0, frame: nil) }
-        case .windowResized(let raw): feedIfKnown(WindowID(raw)) { .resized($0, frame: nil) }
+        case .windowMoved(let raw): movedOrResized(WindowID(raw)) { .moved($0, frame: nil) }
+        case .windowResized(let raw): movedOrResized(WindowID(raw)) { .resized($0, frame: nil) }
+        case .windowReordered(let raw): controller?.windowsReordered(WindowID(raw))
         case .windowOrderedIn(let raw): feedIfKnown(WindowID(raw)) { .orderedIn($0) }
         case .windowOrderedOut(let raw): feedIfKnown(WindowID(raw)) { .orderedOut($0) }
         case .joinedSpace(let raw, let space): joined(WindowID(raw), space: space)
         case .leftSpace(let raw, let space): feed(.leftSpace(WindowID(raw), space: space))
-        case .transitionBegan(let id): feed(.transitionBegan(id))
-        case .transitionEnded(let id): feed(.transitionEnded(id))
-        case .spaceBecameActive(let space): activeSpaceChanged(space)
+        case .transitionBegan(let id):
+            feed(.transitionBegan(id))
+            controller?.spaceTransitionChanged()
+        case .transitionEnded(let id):
+            feed(.transitionEnded(id))
+            controller?.spaceTransitionChanged()
+        case .spaceBecameActive(let space):
+            activeSpaceChanged(space)
+            controller?.spaceTransitionChanged()
         case .displayReconfigurationBegan: displaySignal(.displayReconfigurationBegan)
         case .windowCrossedDisplay: break
         }
     }
 
+    /// An app iWM does not observe came to the front: no window of it is focused, as far as iWM sees.
+    private func unobservedActivated() {
+        activationGeneration += 1
+        focusObserved(nil)
+    }
+
     private func handle(_ kind: AXKind, pid: Int32, element: AXUIElement) {
+        // A background app changes its own focused or main window too; only the front app's is macOS focus.
+        if kind == .focused || kind == .main, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            focusObserved(AXWindow.windowID(element))
+        }
         guard registry.apps[pid] != nil else { return }
         if kind == .destroyed { return destroyed(pid: pid, element: element) }
         guard let wid = AXWindow.windowID(element) else { return }
@@ -229,9 +268,17 @@ import IWMCore
         titleTasks.removeValue(forKey: wid)?.cancel()
     }
 
-    private func feedIfKnown(_ wid: WindowID, _ event: (WindowID) -> WindowEvent) {
-        guard registry.windows[wid] != nil else { return }
+    /// Feeds the event for a tracked window, then lets the Controller move its border.
+    private func movedOrResized(_ wid: WindowID, _ event: (WindowID) -> WindowEvent) {
+        guard feedIfKnown(wid, event) else { return }
+        controller?.windowMovedOrResized(wid)
+    }
+
+    @discardableResult
+    private func feedIfKnown(_ wid: WindowID, _ event: (WindowID) -> WindowEvent) -> Bool {
+        guard registry.windows[wid] != nil else { return false }
         feed(event(wid))
+        return true
     }
 
     private func debounceTitle(_ wid: WindowID) {

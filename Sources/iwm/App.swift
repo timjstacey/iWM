@@ -17,6 +17,7 @@ struct HotkeyPress {
     private let guidedCheck: (name: String, steps: [CheckStep])?
     private var stateCheck: StateCheck?
     private let hotkeys = HotkeyCenter()
+    private let queues = AXQueues()
     private let hud = Hud()
     private var hotkeyCheck: HotkeyCheck?
     private var statusItem: NSStatusItem?
@@ -31,7 +32,7 @@ struct HotkeyPress {
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
 
-    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool, widthCheckEnabled: Bool) {
+    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool, widthCheckEnabled: Bool, borderCheckEnabled: Bool) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
         tilingEnabled = !hotkeyCheckEnabled && !stateCheckEnabled
         if stateCheckEnabled {
@@ -42,18 +43,22 @@ struct HotkeyPress {
             guidedCheck = ("display-check", StateCheck.displaySteps)
         } else if widthCheckEnabled {
             guidedCheck = ("width-check", StateCheck.widthSteps)
+        } else if borderCheckEnabled {
+            guidedCheck = ("border-check", StateCheck.borderSteps)
         } else {
             guidedCheck = nil
         }
+        let skyLight: SkyLight?
         switch SkyLight.load() {
-        case .loaded(let skyLight):
-            tracker = Tracker(skyLight: skyLight)
+        case .loaded(let loaded):
+            skyLight = loaded
             skyLightMissing = []
         case .missing(let names):
-            tracker = Tracker(skyLight: nil)
+            skyLight = nil
             skyLightMissing = names
         }
-        controller = Controller(tracker: tracker)
+        tracker = Tracker(skyLight: skyLight, queues: queues)
+        controller = Controller(tracker: tracker, queues: queues, skyLight: skyLight)
         tracker.controller = controller
     }
 
@@ -69,7 +74,8 @@ struct HotkeyPress {
         setUpStatusItem()
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
-        hotkeys.register(Config.default.bindings)
+        controller.onResizeModeChanged = { [weak self] isOn in self?.resizeModeChanged(isOn) }
+        hotkeys.setBindings(Config.default.activeBindings(resizeMode: false))
         startHotkeyCheck()
         startTrackerIfTrusted()
     }
@@ -222,16 +228,28 @@ struct HotkeyPress {
 
     // MARK: Hotkeys
 
+    /// Meh+R and Escape change the table from inside their own Carbon callback, so the swap waits
+    /// for the next main-queue turn.
+    private func resizeModeChanged(_ isOn: Bool) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { [weak self] in
+                self?.hotkeys.setBindings(Config.default.activeBindings(resizeMode: isOn))
+            }
+        }
+    }
+
     private func handlePress(_ binding: Binding) {
         let app = NSWorkspace.shared.frontmostApplication
+        // The system-wide AX read costs a round trip to the focused app, so only the hotkey check makes it.
+        let focus = hotkeyCheck == nil ? nil : focusedElementDescription()
         let press = HotkeyPress(
             binding: binding, appName: app?.localizedName ?? "?",
-            bundleID: app?.bundleIdentifier ?? "?", focus: focusedElementDescription())
+            bundleID: app?.bundleIdentifier ?? "?", focus: focus ?? "")
         log(
-            "hotkey \(binding.chord) → \(binding.action) | app=\(press.appName) (\(press.bundleID)) | focus=\(press.focus)"
-        )
+            "hotkey \(binding.chord) → \(binding.action) | app=\(press.appName) (\(press.bundleID))"
+                + (focus.map { " | focus=\($0)" } ?? ""))
         lastHotkeyItem.title = "Last hotkey: \(binding.chord) in \(press.appName)"
-        let flash = hotkeyCheck?.record(press) ?? "\(binding.chord) in \(press.appName) · \(press.focus)"
+        let flash = hotkeyCheck?.record(press) ?? "\(binding.chord) in \(press.appName)"
         hud.flash(flash)
         if tilingEnabled { controller.perform(binding.action) }
     }

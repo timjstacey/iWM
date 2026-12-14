@@ -20,6 +20,8 @@ public struct Workspaces: Equatable, Sendable {
     private var pending: [SpaceKey: [PendingWindow]] = [:]
     /// Minimum widths by window, kept when a window leaves its tile.
     public private(set) var minimumWidths: [WindowID: CGFloat] = [:]
+    /// Minimum heights by window, kept when a window leaves its tile.
+    public private(set) var minimumHeights: [WindowID: CGFloat] = [:]
 
     /// A window queued for a Space whose display has no viewport yet.
     private struct PendingWindow: Equatable, Sendable {
@@ -38,6 +40,11 @@ public struct Workspaces: Equatable, Sendable {
     /// Records the window's minimum width; the layout of its tile uses it.
     public mutating func setMinimumWidth(_ width: CGFloat, for window: WindowID) {
         minimumWidths[window] = width
+    }
+
+    /// Records the window's minimum height; the layout of its tile uses it.
+    public mutating func setMinimumHeight(_ height: CGFloat, for window: WindowID) {
+        minimumHeights[window] = height
     }
 
     /// Windows queued per Space while its display has no viewport, in the order they will apply.
@@ -103,13 +110,14 @@ public struct Workspaces: Equatable, Sendable {
     }
 
     /// `new` takes `old`'s place in whichever tile holds `old` and the Space is returned. Nil (no
-    /// change) if `old` is in no tile or `new` is in any tile. `old`'s minimum width carries over
-    /// unless `new` has its own, which wins.
+    /// change) if `old` is in no tile or `new` is in any tile. `old`'s minimum width and height carry
+    /// over unless `new` has its own, which wins.
     @discardableResult
     public mutating func replace(_ old: WindowID, with new: WindowID) -> SpaceKey? {
         guard let key = space(of: old), space(of: new) == nil, tiles[key]?.replace(old, with: new) == true
         else { return nil }
         if minimumWidths[new] == nil { minimumWidths[new] = minimumWidths[old] }
+        if minimumHeights[new] == nil { minimumHeights[new] = minimumHeights[old] }
         return key
     }
 
@@ -132,11 +140,38 @@ public struct Workspaces: Equatable, Sendable {
         tiles[key]?.move(direction, viewport.orientation)
     }
 
-    /// Moves an edge of the display's active tile's focused window by 5% of the viewport.
+    /// Moves an edge of the display's active tile's focused window by 5% of the viewport. A step
+    /// that moves no frame is taken again, up to `maxHiddenSteps` times, so weights or a ratio left
+    /// past a minimum learned later are walked back at once; if no frame moves at all (a limit, a
+    /// minimum), the tile is restored, so nothing builds up.
     public mutating func resize(_ direction: Direction, on display: String) {
         guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return }
-        guard let steps = Self.steps(for: tile, in: viewport) else { return }
-        tiles[key]?.resize(direction, viewport.orientation, ratioStep: steps.ratio, weightStep: steps.weight)
+        guard let before = layout(on: display) else { return }
+        for _ in 0..<Self.maxHiddenSteps {
+            guard let current = tiles[key], let steps = Self.steps(for: current, in: viewport) else { break }
+            tiles[key]?.resize(direction, viewport.orientation, ratioStep: steps.ratio, weightStep: steps.weight)
+            guard tiles[key] != current else { break }
+            guard let after = layout(on: display), Self.sameFrames(before, after) else { return }
+        }
+        tiles[key] = tile
+    }
+
+    /// The most steps one resize press takes looking for a visible change (a ratio or weight runs
+    /// 0.1–0.9 in 5% steps, so 20 covers the whole range).
+    private static let maxHiddenSteps = 20
+
+    private static func sameFrames(_ a: Layout, _ b: Layout, tolerance: CGFloat = 0.5) -> Bool {
+        guard a.frames.keys == b.frames.keys else { return false }
+        return a.frames.allSatisfy { window, frame in
+            guard let other = b.frames[window] else { return false }
+            return [frame.minX - other.minX, frame.minY - other.minY, frame.width - other.width, frame.height - other.height]
+                .allSatisfy { abs($0) <= tolerance }
+        }
+    }
+
+    /// The windows of the active tile of every display with a viewport.
+    public var activeWindows: Set<WindowID> {
+        Set(displays.compactMap { activeKey(on: $0) }.flatMap { tiles[$0.0]?.windows ?? [] })
     }
 
     /// Sets or clears full screen for the display's active tile's focused window.
@@ -172,7 +207,8 @@ public struct Workspaces: Equatable, Sendable {
 
     public func layout(on display: String) -> Layout? {
         guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return nil }
-        return Solver.solve(tile, in: viewport, orientation: viewport.orientation, minimumWidths: minimumWidths)
+        return Solver.solve(tile, in: viewport, orientation: viewport.orientation, minimumWidths: minimumWidths,
+                            minimumHeights: minimumHeights)
     }
 
     /// 5% of the viewport as a ratio step and a weight step for `tile`. Nil if the gaps leave

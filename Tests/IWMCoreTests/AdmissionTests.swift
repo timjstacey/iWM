@@ -62,3 +62,9 @@ private let admission = Admission(floatingApps: ["com.example.exception"])
         #expect(admission.decide(facts, bundleID: nil) == .float(.noZoomButton))
     }
 }
+
+@Suite struct AdmissionKnownFloatingAppsTests {
+    @Test func systemSettingsAlwaysFloats() {
+        #expect(Admission.knownFloatingApps.contains("com.apple.systempreferences"))
+    }
+}
