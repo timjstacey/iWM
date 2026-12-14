@@ -169,6 +169,86 @@ public struct Workspaces: Equatable, Sendable {
         }
     }
 
+    /// Applies a user drag of `window` from its last read-back frame `old` to `new`. A title-bar
+    /// drag onto another display moves the window to that display's active tile; a drag of shared
+    /// edges sets the tile's ratio or weights (held to the learned minimums); anything else, or
+    /// a drag that changes nothing visible, is a snap back with the tile untouched.
+    public mutating func drop(_ window: WindowID, from old: CGRect, to new: CGRect) -> DropResult {
+        guard let key = space(of: window), let (active, viewport) = activeKey(on: key.display), active == key,
+              let tile = tiles[key] else { return .unchanged }
+        switch EdgeDrag.classify(old: old, new: new) {
+        case .none: return .unchanged
+        case .move: return dropMove(window, to: new, from: key)
+        case .resize(let edges):
+            guard !isMove(edges, to: new, from: key) else { return dropMove(window, to: new, from: key) }
+            return dropResize(window, edges, to: new, in: key, tile, viewport)
+        }
+    }
+
+    /// A resize that is really a move: both opposite edges changed, or the frame is mostly on
+    /// another display.
+    private func isMove(_ edges: Edges, to new: CGRect, from key: SpaceKey) -> Bool {
+        if edges.isSuperset(of: [.left, .right]) || edges.isSuperset(of: [.top, .bottom]) { return true }
+        guard let target = dropTarget(for: new) else { return false }
+        return target != key.display
+    }
+
+    /// The display whose viewport frame overlaps `frame` the most; nil if it overlaps none.
+    public func dropTarget(for frame: CGRect) -> String? {
+        let overlaps = displays.compactMap { display -> (display: String, area: CGFloat)? in
+            guard let viewport = viewports[display] else { return nil }
+            let overlap = frame.intersection(viewport.frame)
+            guard !overlap.isNull, overlap.width * overlap.height > 0 else { return nil }
+            return (display, overlap.width * overlap.height)
+        }
+        return overlaps.reduce(nil as (display: String, area: CGFloat)?) { best, next in
+            guard let best, best.area >= next.area else { return next }
+            return best
+        }?.display
+    }
+
+    /// Takes the window out of its tile and inserts it into the display's active tile (bottom of
+    /// the stack, focused) and returns that Space. Nil, nothing changed, if the window is in no
+    /// tile or already on the display, or the display has no viewport or active Space.
+    @discardableResult
+    public mutating func moveToDisplay(_ window: WindowID, to display: String) -> SpaceKey? {
+        guard let from = space(of: window), from.display != display, let (target, _) = activeKey(on: display)
+        else { return nil }
+        remove(window)
+        insert(window, into: target)
+        return target
+    }
+
+    /// The windows in any tile whose learned minimum width is over the widest slot of their
+    /// display, sorted.
+    public var tooWide: [WindowID] {
+        tiles.flatMap { key, tile -> [WindowID] in
+            guard let widest = widestSlot(on: key.display) else { return [] }
+            return tile.windows.filter { (minimumWidths[$0] ?? 0) > widest }
+        }.sorted()
+    }
+
+    private mutating func dropMove(_ window: WindowID, to new: CGRect, from key: SpaceKey) -> DropResult {
+        guard let target = dropTarget(for: new), target != key.display, let moved = moveToDisplay(window, to: target)
+        else { return .snapBack }
+        return .moved(moved)
+    }
+
+    private mutating func dropResize(
+        _ window: WindowID, _ edges: Edges, to new: CGRect, in key: SpaceKey, _ tile: Tile, _ viewport: Viewport
+    ) -> DropResult {
+        guard let before = layout(on: key.display) else { return .unchanged }
+        let resize = EdgeResize(tile: tile, viewport: viewport, frames: before.frames, minimumWidths: minimumWidths,
+                                minimumHeights: minimumHeights)
+        guard let resized = resize.resized(window, edges: edges, to: new) else { return .snapBack }
+        tiles[key] = resized
+        guard let after = layout(on: key.display), !Self.sameFrames(before, after) else {
+            tiles[key] = tile
+            return .snapBack
+        }
+        return .resized
+    }
+
     /// The windows of the active tile of every display with a viewport.
     public var activeWindows: Set<WindowID> {
         Set(displays.compactMap { activeKey(on: $0) }.flatMap { tiles[$0.0]?.windows ?? [] })

@@ -158,6 +158,19 @@ public struct Tile: Equatable, Sendable {
         resizeVertically(focused, orientation, forward: forward, ratioStep: ratioStep, weightStep: weightStep)
     }
 
+    /// Sets the master/stack split, clamped to 0.1...0.9. Focus, full screen and weights stay.
+    public mutating func setRatio(_ value: Double) {
+        ratio = min(max(value, 0.1), 0.9)
+    }
+
+    /// Sets the stack weights, normalised to sum 1; ignored unless there is one positive weight
+    /// per stack slot. Focus, full screen and the ratio stay.
+    public mutating func setWeights(_ values: [Double]) {
+        guard values.count == stack.count, values.allSatisfy({ $0 > 0 }) else { return }
+        let total = values.reduce(0, +)
+        weights = values.map { $0 / total }
+    }
+
     // MARK: Private
 
     private mutating func add(_ window: WindowID) -> Bool {
