@@ -17,7 +17,7 @@ extension StateCheck {
                 + "Note kitty's gap. Press Hyper N, or Hyper M for a mismatch.",
             panel: "Adoption: the leftmost window is the master on the left; the rest are stacked top to bottom on the "
                 + "right, equal heights.\n"
-                + "Gaps even (16 pt) between windows and at the screen edges. Note kitty's gap (it snaps to its cell grid). "
+                + "Gaps even (the config gap, 10 pt by default) between windows and at the screen edges. Note kitty's gap (it snaps to its cell grid). "
                 + "Hyper+N, or Hyper+M for a mismatch."),
         CheckStep(
             spoken: "Open a new Brave window. It should join the bottom of the stack and take focus. "

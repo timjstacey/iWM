@@ -11,6 +11,8 @@ import IWMCore
     }
 
     private let skyLight: SkyLight?
+    /// Ring thickness of every panel; a change rebuilds them.
+    private var width: CGFloat
     /// The Registry's AX frame, for when SkyLight cannot read the bounds.
     private let fallbackFrame: (WindowID) -> CGRect?
     private var borders: [WindowID: Border] = [:]
@@ -24,8 +26,9 @@ import IWMCore
 
     private static let fallbackRadius: CGFloat = 10
 
-    init(skyLight: SkyLight?, fallbackFrame: @escaping (WindowID) -> CGRect?) {
+    init(skyLight: SkyLight?, width: CGFloat, fallbackFrame: @escaping (WindowID) -> CGRect?) {
         self.skyLight = skyLight
+        self.width = width
         self.fallbackFrame = fallbackFrame
     }
 
@@ -35,8 +38,13 @@ import IWMCore
     }
 
     /// Makes the panels match the plan: new windows get a panel, changed colours are recoloured, and
-    /// windows no longer in the map lose theirs.
-    func apply(_ colours: [WindowID: Colour]) {
+    /// windows no longer in the map lose theirs. A changed `width` removes every panel first: they are
+    /// created again at the windows' real frames.
+    func apply(_ colours: [WindowID: Colour], width: CGFloat) {
+        if width != self.width {
+            removeAll()
+            self.width = width
+        }
         for wid in borders.keys.sorted() where colours[wid] == nil { remove(wid) }
         unplaceable.formIntersection(colours.keys)
         for (wid, colour) in colours.sorted(by: { $0.key < $1.key }) {
@@ -77,7 +85,7 @@ import IWMCore
     private func keepBelowFocused() {
         guard let focused, let target = frame(of: focused) else { return }
         for (wid, border) in borders where wid != focused && border.panel.isVisible {
-            guard let frame = frame(of: wid), frame.insetBy(dx: -BorderPanel.width, dy: -BorderPanel.width).intersects(target)
+            guard let frame = frame(of: wid), frame.insetBy(dx: -width, dy: -width).intersects(target)
             else { continue }
             border.panel.order(.below, relativeTo: Int(focused.raw))
         }
@@ -94,7 +102,7 @@ import IWMCore
             return
         }
         let radius = skyLight?.cornerRadius(of: wid.raw) ?? Self.fallbackRadius
-        let panel = BorderPanel(radius: radius, colour: colour)
+        let panel = BorderPanel(radius: radius, colour: colour, width: width)
         panel.place(around: frame)
         panel.orderAbove(wid)
         keepBelowFocused()

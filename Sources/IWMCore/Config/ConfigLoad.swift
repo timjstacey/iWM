@@ -1,0 +1,265 @@
+import Foundation
+
+/// One problem in a config file, on its 1-based line (0 when the file could not be read).
+public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
+    public enum ValueType: Equatable, Sendable {
+        case number, string, table
+    }
+
+    public enum Kind: Equatable, Sendable {
+        case unknownKey(String)
+        case unknownTable(String)
+        case wrongType(key: String, expected: ValueType)
+        case unknownChord(String)
+        case unknownAction(String)
+        case reservedChord(KeyChord)
+        case duplicateChord(KeyChord)
+        case noModifier(KeyChord)
+        case badColour(String)
+        case outOfRange(key: String, value: Double, range: ClosedRange<Double>)
+        case syntax(TOMLError.Kind)
+        case readFailed(String)
+    }
+
+    public let line: Int
+    public let kind: Kind
+
+    public init(line: Int, kind: Kind) {
+        self.line = line
+        self.kind = kind
+    }
+
+    /// What is wrong, without the line.
+    public var message: String {
+        switch kind {
+        case .unknownKey(let name): return "unknown key \"\(name)\""
+        case .unknownTable(let name): return "unknown table \"\(name)\""
+        case .wrongType(let key, let expected): return "\"\(key)\" must be a \(expected.name)"
+        case .unknownChord(let name): return "unknown chord \"\(name)\""
+        case .unknownAction(let name): return "unknown action \"\(name)\""
+        case .reservedChord(let chord): return "\(chord) is reserved for switching Spaces"
+        case .duplicateChord(let chord): return "\(chord) is bound twice in one table"
+        case .noModifier(let chord): return "\(chord) needs ctrl or cmd in [bindings] (other keys type characters); bare keys are for [resize-bindings]"
+        case .badColour(let value): return "colour \"\(value)\" is not #rrggbb"
+        case .outOfRange(let key, let value, let range):
+            return "\"\(key)\" is \(Self.number(value)), must be \(Self.number(range.lowerBound)) to \(Self.number(range.upperBound))"
+        case .syntax(let kind): return kind.message
+        case .readFailed(let message): return "cannot read the file: \(message)"
+        }
+    }
+
+    /// `line 12: unknown action "focus-lft"`; just the message when there is no line.
+    public var description: String {
+        line > 0 ? "line \(line): \(message)" : message
+    }
+
+    private static func number(_ value: Double) -> String {
+        Int(exactly: value).map(String.init) ?? String(value)
+    }
+}
+
+extension ConfigError.ValueType {
+    fileprivate var name: String {
+        switch self {
+        case .number: return "number"
+        case .string: return "string"
+        case .table: return "table"
+        }
+    }
+}
+
+extension TOMLError.Kind {
+    fileprivate var message: String {
+        switch self {
+        case .expectedEquals: return "expected \"=\" after the key"
+        case .expectedKey: return "expected a key"
+        case .expectedValue: return "expected a value after \"=\""
+        case .invalidValue: return "value is not a string, number or true/false"
+        case .unterminatedString: return "string is not closed"
+        case .invalidEscape: return "invalid escape in string"
+        case .trailingContent: return "unexpected text after the value"
+        case .invalidTableHeader: return "invalid table header"
+        case .duplicateKey(let key): return "key \"\(key)\" is set twice"
+        case .duplicateTable(let name): return "table \"\(name)\" appears twice"
+        case .numberOutOfRange: return "number is out of range"
+        case .unsupported(let feature): return "\(feature.name) is not supported"
+        }
+    }
+}
+
+extension TOMLFeature {
+    fileprivate var name: String {
+        switch self {
+        case .array: return "arrays"
+        case .inlineTable: return "inline tables"
+        case .arrayOfTables: return "arrays of tables"
+        case .dottedKey: return "dotted keys"
+        case .multilineString: return "multi-line strings"
+        case .datetime: return "dates and times"
+        case .specialFloat: return "inf and nan"
+        case .radixInteger: return "hex, octal and binary numbers"
+        }
+    }
+}
+
+/// Every problem in one config file, sorted by line.
+public struct ConfigErrors: Error, Equatable, Sendable {
+    public let errors: [ConfigError]
+}
+
+extension Config {
+    private static let gapRange: ClosedRange<Double> = 0...64
+    private static let widthRange: ClosedRange<Double> = 1...16
+
+    /// Reads a config file's text on top of the defaults.
+    public static func load(text: String) -> Result<Config, ConfigErrors> {
+        switch TOML.parse(text) {
+        case .success(let document): return load(from: document)
+        case .failure(let error):
+            return .failure(ConfigErrors(errors: [ConfigError(line: error.line, kind: .syntax(error.kind))]))
+        }
+    }
+
+    /// The defaults with whatever the document sets. Any error rejects the whole document.
+    public static func load(from document: TOMLDocument) -> Result<Config, ConfigErrors> {
+        var loader = ConfigLoader()
+        loader.read(document)
+        guard loader.errors.isEmpty else {
+            let sorted = loader.errors.enumerated().sorted { ($0.element.line, $0.offset) < ($1.element.line, $1.offset) }
+            return .failure(ConfigErrors(errors: sorted.map(\.element)))
+        }
+        return .success(loader.config)
+    }
+
+    fileprivate static func range(of key: String) -> ClosedRange<Double> {
+        key == "gap" ? gapRange : widthRange
+    }
+}
+
+private struct ConfigLoader {
+    var config = Config.default
+    var errors: [ConfigError] = []
+
+    mutating func read(_ document: TOMLDocument) {
+        for entry in document.root { readRoot(entry) }
+        for table in document.tables { readTable(table) }
+    }
+
+    private mutating func fail(_ line: Int, _ kind: ConfigError.Kind) {
+        errors.append(ConfigError(line: line, kind: kind))
+    }
+
+    private mutating func readRoot(_ entry: TOMLEntry) {
+        switch entry.key {
+        case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
+        case "borders", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
+        default: fail(entry.line, .unknownKey(entry.key))
+        }
+    }
+
+    private mutating func readTable(_ table: TOMLTable) {
+        switch table.name {
+        case "borders": readBorders(table.entries)
+        case "bindings": if let bindings = bindings(table, .main) { config.bindings = bindings }
+        case "resize-bindings": if let bindings = bindings(table, .resize) { config.resizeBindings = bindings }
+        case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
+        default: fail(table.line, .unknownTable(table.name))
+        }
+    }
+
+    // MARK: Numbers and colours
+
+    /// The entry's number (an integer counts), checked against the key's range.
+    private mutating func number(_ entry: TOMLEntry, key: String) -> Double? {
+        let value: Double
+        switch entry.value {
+        case .integer(let integer): value = Double(integer)
+        case .float(let float): value = float
+        default:
+            fail(entry.line, .wrongType(key: key, expected: .number))
+            return nil
+        }
+        let range = Config.range(of: key)
+        guard range.contains(value) else {
+            fail(entry.line, .outOfRange(key: key, value: value, range: range))
+            return nil
+        }
+        return value
+    }
+
+    private mutating func colour(_ entry: TOMLEntry, key: String) -> Colour? {
+        guard case .string(let text) = entry.value else {
+            fail(entry.line, .wrongType(key: key, expected: .string))
+            return nil
+        }
+        guard let colour = Colour(hex: text) else {
+            fail(entry.line, .badColour(text))
+            return nil
+        }
+        return colour
+    }
+
+    private mutating func readBorders(_ entries: [TOMLEntry]) {
+        for entry in entries {
+            let key = "borders.\(entry.key)"
+            switch entry.key {
+            case "width": if let width = number(entry, key: key) { config.borders.width = CGFloat(width) }
+            case "active": if let colour = colour(entry, key: key) { config.borders.active = colour }
+            case "inactive": if let colour = colour(entry, key: key) { config.borders.inactive = colour }
+            case "resize": if let colour = colour(entry, key: key) { config.borders.resize = colour }
+            default: fail(entry.line, .unknownKey(key))
+            }
+        }
+    }
+
+    // MARK: Bindings
+
+    /// The table's bindings in file order, or nil when any entry or the table as a whole is wrong.
+    private mutating func bindings(_ table: TOMLTable, _ kind: BindingTable) -> [Binding]? {
+        var read: [(binding: Binding, line: Int)] = []
+        let before = errors.count
+        for entry in table.entries {
+            guard let binding = binding(entry, in: table.name, kind: kind) else { continue }
+            read.append((binding, entry.line))
+        }
+        for problem in Bindings.problems(in: read.map(\.binding), table: kind) {
+            fail(line(of: problem, in: read.map { ($0.binding.chord, $0.line) }), problemKind(problem))
+        }
+        return errors.count == before ? read.map(\.binding) : nil
+    }
+
+    private mutating func binding(_ entry: TOMLEntry, in table: String, kind: BindingTable) -> Binding? {
+        let chord = KeyChord(name: entry.key)
+        if chord == nil { fail(entry.line, .unknownChord(entry.key)) }
+        guard case .string(let name) = entry.value else {
+            fail(entry.line, .wrongType(key: "\(table).\(entry.key)", expected: .string))
+            return nil
+        }
+        let action = Action(name: name)
+        if action == nil { fail(entry.line, .unknownAction(name)) }
+        guard let chord, let action else { return nil }
+        if kind == .main, chord.modifiers.isDisjoint(with: [.control, .command]) {
+            fail(entry.line, .noModifier(chord))
+            return nil
+        }
+        return Binding(chord, action)
+    }
+
+    private func problemKind(_ problem: BindingProblem) -> ConfigError.Kind {
+        switch problem {
+        case .reserved(let chord, _): return .reservedChord(chord)
+        case .duplicate(let chord, _): return .duplicateChord(chord)
+        }
+    }
+
+    /// A reserved chord is reported on its first line, a duplicate on its second.
+    private func line(of problem: BindingProblem, in chords: [(KeyChord, Int)]) -> Int {
+        let occurrence: Int
+        let chord: KeyChord
+        switch problem {
+        case .reserved(let found, _): (chord, occurrence) = (found, 0)
+        case .duplicate(let found, _): (chord, occurrence) = (found, 1)
+        }
+        return chords.filter { $0.0 == chord }.dropFirst(occurrence).first?.1 ?? 0
+    }
+}

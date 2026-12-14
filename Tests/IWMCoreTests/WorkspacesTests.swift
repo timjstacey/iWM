@@ -2,7 +2,7 @@ import Testing
 import CoreGraphics
 import IWMCore
 
-let secondViewport = Viewport(frame: CGRect(x: 1440, y: 25, width: 1920, height: 1055))
+let secondViewport = Viewport(frame: CGRect(x: 1440, y: 25, width: 1920, height: 1055), gap: 16)
 
 func key(_ display: String, _ space: UInt64) -> SpaceKey {
     SpaceKey(display: display, space: space)

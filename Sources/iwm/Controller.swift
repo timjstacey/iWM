@@ -9,6 +9,8 @@ import IWMCore
     private let writer: FrameWriter
     private let borders: BorderCenter
     private let skyLight: SkyLight?
+    /// The running config: the gap, the border theme.
+    private var config: Config
 
     private var workspaces = Workspaces()
     private var displays: [DisplayInfo] = []
@@ -102,12 +104,13 @@ import IWMCore
     /// Start-up windows trickle in as each app's observer comes up, so adoption waits longer.
     private static let adoptionBuffer = IntentBuffer(quiet: 0.3, cap: 1.0)
 
-    init(tracker: Tracker, queues: AXQueues, skyLight: SkyLight?) {
+    init(tracker: Tracker, queues: AXQueues, skyLight: SkyLight?, config: Config) {
+        self.config = config
         self.tracker = tracker
         self.queues = queues
         self.skyLight = skyLight
         writer = FrameWriter(queues: queues)
-        borders = BorderCenter(skyLight: skyLight) { [unowned tracker] in tracker.registry.windows[$0]?.frame }
+        borders = BorderCenter(skyLight: skyLight, width: config.borders.width) { [unowned tracker] in tracker.registry.windows[$0]?.frame }
         writer.onResult = { [weak self] in self?.wrote($0) }
     }
 
@@ -210,7 +213,7 @@ import IWMCore
         guard isStarted else { return }
         writer.cancelAll()
         isDisplayChangeOpen = true
-        if DisplayInfo.current() != displays { sawDisplaySetChange = true }
+        if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap), displays) { sawDisplaySetChange = true }
         if resizeMode.exit() { resizeModeChanged("display change") }
         updateBorders()
     }
@@ -233,7 +236,7 @@ import IWMCore
             }
             dropDisplay(uuid)
         }
-        let isSetChanged = old != displays || sawDisplaySetChange
+        let isSetChanged = !DisplayInfo.sameGeometry(old, displays) || sawDisplaySetChange
         let isChanged = isSetChanged || pendingDisplayChange?.isChanged == true
         sawDisplaySetChange = false
         if isSetChanged {
@@ -308,6 +311,26 @@ import IWMCore
         wantsPause = paused
         guard isStarted else { return }
         if paused { pause() } else { resume() }
+    }
+
+    /// Turns resize mode off, as a config reload does before it swaps the bindings.
+    func exitResizeMode(reason: String) {
+        if resizeMode.exit() { resizeModeChanged(reason) }
+    }
+
+    /// Takes a new config: the borders are recoloured (and rebuilt if the width changed), and a new gap
+    /// lays every active tile out again. While paused or during a display change the gap waits: resume
+    /// and `displaysChanged` read the displays with it.
+    func apply(_ new: Config) {
+        let oldGap = config.gap
+        config = new
+        updateBorders()
+        guard isStarted, !isPaused, !isDisplayChangeOpen, new.gap != oldGap else { return }
+        readDisplays()
+        // Buffered intents (adoption, or just after Resume) keep their quiet window; that flush writes
+        // the new layout. With nothing buffered and adopted, write now.
+        guard isAdopted, buffer.isEmpty else { return scheduleFlush() }
+        flush(force: true)
     }
 
     /// Stops flushing and writing.
@@ -679,7 +702,7 @@ import IWMCore
     // MARK: Writing
 
     private func readDisplays() {
-        displays = DisplayInfo.current()
+        displays = DisplayInfo.current(gap: config.gap)
         for display in displays { workspaces.setViewport(display.viewport, for: display.uuid) }
     }
 
@@ -708,7 +731,7 @@ import IWMCore
         borders.focused = activeWindow
         borders.apply(BorderPlan.colours(
             bordered: bordered, active: resizeMode.window ?? activeWindow, resizeMode: resizeMode.isOn, hidden: dragHidden,
-            theme: Config.default.borders))
+            theme: config.borders), width: config.borders.width)
     }
 
     /// A window moved or was resized (SkyLight 806/807). While the button is down the user is

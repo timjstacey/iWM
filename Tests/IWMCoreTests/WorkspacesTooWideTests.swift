@@ -65,7 +65,7 @@ private func slotWidth(_ ws: Workspaces, on display: String = "A") -> CGFloat {
         fill(&ws, a1, [1, 2])
         ws.setMinimumWidth(1000, for: 2)
         #expect(ws.tooWide.isEmpty)
-        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 0, width: 870, height: 1440)), for: "A")  // slot 838
+        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 0, width: 870, height: 1440), gap: 16), for: "A")  // slot 838
         #expect(ws.tooWide == [2])
     }
 
@@ -73,7 +73,7 @@ private func slotWidth(_ ws: Workspaces, on display: String = "A") -> CGFloat {
         var ws = workspaces()
         fill(&ws, a1, [1, 2])
         ws.setMinimumWidth(1000, for: 2)
-        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 0, width: 870, height: 1440)), for: "A")
+        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 0, width: 870, height: 1440), gap: 16), for: "A")
         ws.setViewport(laptopViewport, for: "A")
         #expect(ws.tooWide.isEmpty)
     }

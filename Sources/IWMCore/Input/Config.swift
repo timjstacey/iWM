@@ -14,7 +14,9 @@ public struct Colour: Hashable, Sendable {
 
     /// Reads `#rrggbb`, in either case.
     public init?(hex: String) {
-        guard hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        let digits = hex.dropFirst()
+        guard hex.hasPrefix("#"), digits.count == 6, digits.allSatisfy(\.isHexDigit), let value = UInt32(digits, radix: 16)
+        else { return nil }
         self.init(r: UInt8(value >> 16), g: UInt8((value >> 8) & 0xFF), b: UInt8(value & 0xFF))
     }
 
@@ -30,11 +32,14 @@ public struct BorderTheme: Equatable, Sendable {
     public var inactive: Colour
     /// The active border while resize mode is on.
     public var resize: Colour
+    /// Ring thickness in points.
+    public var width: CGFloat
 
-    public init(active: Colour, inactive: Colour, resize: Colour) {
+    public init(active: Colour, inactive: Colour, resize: Colour, width: CGFloat) {
         self.active = active
         self.inactive = inactive
         self.resize = resize
+        self.width = width
     }
 }
 
@@ -49,17 +54,20 @@ public enum BindingProblem: Hashable, Sendable {
     case duplicate(KeyChord, BindingTable)
 }
 
-/// The binding tables and the border theme.
+/// The binding tables, the border theme and the gap.
 public struct Config: Equatable, Sendable {
     public var bindings: [Binding]
     /// Laid over `bindings` while resize mode is on.
     public var resizeBindings: [Binding]
     public var borders: BorderTheme
+    /// Points between windows and at the visible frame's edges.
+    public var gap: CGFloat
 
-    public init(bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme) {
+    public init(bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat) {
         self.bindings = bindings
         self.resizeBindings = resizeBindings
         self.borders = borders
+        self.gap = gap
     }
 
     private static func chord(_ key: UInt16, _ modifiers: Modifiers = .meh) -> KeyChord { KeyChord(key, modifiers) }
@@ -80,7 +88,8 @@ public struct Config: Equatable, Sendable {
         ],
         borders: BorderTheme(
             active: Colour(r: 0xfa, g: 0xb3, b: 0x87), inactive: Colour(r: 0x18, g: 0x18, b: 0x25),
-            resize: Colour(r: 0xf3, g: 0x8b, b: 0xa8)))
+            resize: Colour(r: 0xf3, g: 0x8b, b: 0xa8), width: 4),
+        gap: 10)
 
     /// The chords in force: the main table, with the resize table laid over it in resize mode.
     public func activeBindings(resizeMode: Bool) -> [KeyChord: Action] {

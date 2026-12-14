@@ -16,7 +16,7 @@ let initialTopology: [DisplaySpaces] = [
     DisplaySpaces(display: dellUUID, current: 72, spaces: [72, 68]),
 ]
 
-let dellViewport = Viewport(frame: CGRect(x: 1440, y: 25, width: 1920, height: 1055))
+let dellViewport = Viewport(frame: CGRect(x: 1440, y: 25, width: 1920, height: 1055), gap: 16)
 
 /// A registry that has read `topology` (default: `initialTopology`).
 func registry(topology: [DisplaySpaces] = initialTopology, admission: Admission = Admission()) -> Registry {

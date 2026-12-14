@@ -7,13 +7,13 @@ import IWMCore
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    static let width: CGFloat = 4
-
     private let ring = CALayer()
     private let radius: CGFloat
+    private let width: CGFloat
 
-    init(radius: CGFloat, colour: Colour) {
+    init(radius: CGFloat, colour: Colour, width: CGFloat) {
         self.radius = radius
+        self.width = width
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .normal
         ignoresMouseEvents = true
@@ -26,18 +26,18 @@ import IWMCore
         let view = NSView()
         view.wantsLayer = true
         contentView = view
-        ring.borderWidth = Self.width
+        ring.borderWidth = width
         ring.borderColor = Self.cgColour(colour)
         view.layer?.addSublayer(ring)
     }
 
     /// The ring just outside `frame` (top-left global coordinates), where it sits on the window's shadow.
     func place(around frame: CGRect) {
-        let target = Self.cocoa(frame).insetBy(dx: -Self.width, dy: -Self.width)
+        let target = Self.cocoa(frame).insetBy(dx: -width, dy: -width)
         if target != self.frame { setFrame(target, display: false) }
         withoutAnimation {
             ring.frame = CGRect(origin: .zero, size: target.size)
-            ring.cornerRadius = radius + Self.width
+            ring.cornerRadius = radius + width
         }
     }
 

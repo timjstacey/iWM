@@ -1,0 +1,57 @@
+# iWM config. Save a copy of this file as ~/.config/iwm/config, edit it, then choose
+# "Reload config" in the iWM menu. Every key below is shown with its default value, and a
+# missing key keeps that default. A file with any error is ignored as a whole: the menu bar
+# icon shows a warning and the first error with its line, and iWM keeps the last good config.
+#
+# Chord names, written in quotes: modifiers joined by "+", then the key.
+#   modifiers  meh (ctrl+opt+shift), hyper (meh+cmd), ctrl, opt, shift, cmd
+#   keys       a-z, 1-9, left, right, escape
+#   examples   "meh+h", "hyper+j", "ctrl+opt+x", "escape"
+# Reserved, never bound: Meh+1 to Meh+9 and Meh+left / Meh+right (they switch Spaces).
+#
+# A [bindings] or [resize-bindings] table in the file replaces the whole default table, so
+# copy the full table and edit it. A table that is left out keeps its defaults. A chord may
+# appear once per table, and the same chord may be in both tables.
+#
+# In [bindings] every chord needs ctrl or cmd (meh and hyper have them): shift or opt alone, or a bare
+# key, would type characters, so they are rejected. [resize-bindings] is active in resize mode alone,
+# so it also allows bare keys such as "escape" or "h".
+#
+# Actions
+#   focus-left   focus-down   focus-up   focus-right
+#   move-left    move-down    move-up    move-right
+#   resize-left  resize-down  resize-up  resize-right
+#   toggle-fullscreen   toggle-float   toggle-resize-mode   exit-resize-mode
+
+# Points between windows and at the edges of the visible frame, 0 to 64.
+gap = 10
+
+[borders]
+# Ring thickness in points, 1 to 16.
+width = 4
+# Colours are "#rrggbb", in either case.
+active = "#fab387"      # the focused window (Mocha peach)
+inactive = "#181825"    # every other window (Mocha mantle)
+resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
+
+[bindings]
+"meh+h" = "focus-left"
+"meh+j" = "focus-down"
+"meh+k" = "focus-up"
+"meh+l" = "focus-right"
+"hyper+h" = "move-left"
+"hyper+j" = "move-down"
+"hyper+k" = "move-up"
+"hyper+l" = "move-right"
+"meh+f" = "toggle-fullscreen"
+"meh+t" = "toggle-float"
+"meh+r" = "toggle-resize-mode"
+
+# Laid over [bindings] while resize mode is on.
+[resize-bindings]
+"meh+h" = "resize-left"
+"meh+j" = "resize-down"
+"meh+k" = "resize-up"
+"meh+l" = "resize-right"
+"meh+r" = "toggle-resize-mode"
+"escape" = "exit-resize-mode"

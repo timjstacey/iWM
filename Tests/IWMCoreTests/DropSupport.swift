@@ -35,11 +35,11 @@ func drop(_ ws: inout Workspaces, _ window: WindowID, _ shift: EdgeShift, on dis
 
 /// Landscape 1000 x 802, gap 16: usable width 952, master 476 wide, stack x 508...984 (476 wide),
 /// total stack height 802 - 4*16 = 738 so three rows are 246 each at tops 16, 278, 540.
-let dropLandscape = Viewport(frame: CGRect(x: 0, y: 0, width: 1000, height: 802))
+let dropLandscape = Viewport(frame: CGRect(x: 0, y: 0, width: 1000, height: 802), gap: 16)
 
 /// Portrait 800 x 1200, gap 16: with two stack rows usable height 1200 - 4*16 = 1136; master 568
 /// (16...584), rows 284 each at tops 600 and 900.
-let dropPortrait = Viewport(frame: CGRect(x: 0, y: 0, width: 800, height: 1200))
+let dropPortrait = Viewport(frame: CGRect(x: 0, y: 0, width: 800, height: 1200), gap: 16)
 
 let dropSpace = SpaceKey(display: "A", space: 1)
 

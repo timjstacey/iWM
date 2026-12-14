@@ -280,7 +280,7 @@ private func frame(_ ws: Workspaces, _ window: WindowID, on display: String = "A
     @Test func layoutUsesTheNewViewportAfterSetViewport() {
         var ws = workspaces()
         fill(&ws, a1, [1])
-        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 30, width: 1000, height: 870)), for: "A")
+        ws.setViewport(Viewport(frame: CGRect(x: 0, y: 30, width: 1000, height: 870), gap: 16), for: "A")
         #expect(near(frame(ws, 1), CGRect(x: 16, y: 46, width: 968, height: 838)))
     }
 

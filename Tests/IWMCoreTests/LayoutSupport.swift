@@ -4,13 +4,13 @@ import IWMCore
 // Shared by the Tile, Solver and Workspaces tests.
 
 /// Laptop visible frame below a 30 pt menu bar; gap 16 (the default).
-let laptopViewport = Viewport(frame: CGRect(x: 0, y: 30, width: 1440, height: 870))
+let laptopViewport = Viewport(frame: CGRect(x: 0, y: 30, width: 1440, height: 870), gap: 16)
 
 /// Landscape frame with clean numbers: right edge 1440, bottom edge 900.
-let landscapeViewport = Viewport(frame: CGRect(x: 0, y: 32, width: 1440, height: 868))
+let landscapeViewport = Viewport(frame: CGRect(x: 0, y: 32, width: 1440, height: 868), gap: 16)
 
 /// A portrait display to the right of the laptop.
-let portraitViewport = Viewport(frame: CGRect(x: 1440, y: 0, width: 1080, height: 1920))
+let portraitViewport = Viewport(frame: CGRect(x: 1440, y: 0, width: 1080, height: 1920), gap: 16)
 
 func near(_ a: CGFloat?, _ b: CGFloat, tolerance: CGFloat = 0.001) -> Bool {
     guard let a else { return false }

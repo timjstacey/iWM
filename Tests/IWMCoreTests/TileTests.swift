@@ -22,7 +22,7 @@ private func add(_ tile: inout Tile, _ window: WindowID, viaInsert: Bool) -> Boo
         (1000.0, 1000.0, .landscape),
     ])
     func aViewportIsPortraitOnlyWhenTallerThanWide(width: Double, height: Double, expected: Orientation) {
-        let viewport = Viewport(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        let viewport = Viewport(frame: CGRect(x: 0, y: 0, width: width, height: height), gap: 16)
         #expect(viewport.orientation == expected)
     }
 

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Launch build/iWM.app through LaunchServices (so TCC checks iWM's own grant) and log to logs/.
-# Usage: scripts/run.sh [--hotkey-check | --state-check | --tile-check | --display-check | --width-check | --border-check | --mouse-check | --print-trust]
+# Usage: scripts/run.sh [--hotkey-check | --state-check | --tile-check | --display-check | --width-check | --border-check | --mouse-check | --config-check | --print-trust]
 set -euo pipefail
 cd "${0:A:h}/.."
 
@@ -14,6 +14,16 @@ if pgrep -x iwm >/dev/null; then
 fi
 
 mkdir -p logs
+config_flag=${@[(Ie)--config]}
+if (( config_flag && config_flag < $# )); then
+    args=("$@")
+    args[config_flag+1]=${args[config_flag+1]:A}
+    set -- "${args[@]}"
+fi
+if (( ${@[(Ie)--config-check]} )); then
+    rm -f logs/config-check.toml
+    set -- "$@" --config "$PWD/logs/config-check.toml"
+fi
 log="$PWD/logs/iwm-$(date +%Y%m%d-%H%M%S).log"
 : > $log; : > $log.err
 

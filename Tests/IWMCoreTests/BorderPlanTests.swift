@@ -3,7 +3,7 @@ import IWMCore
 
 private let theme = Config.default.borders
 private let custom = BorderTheme(
-    active: Colour(r: 1, g: 2, b: 3), inactive: Colour(r: 4, g: 5, b: 6), resize: Colour(r: 7, g: 8, b: 9))
+    active: Colour(r: 1, g: 2, b: 3), inactive: Colour(r: 4, g: 5, b: 6), resize: Colour(r: 7, g: 8, b: 9), width: 4)
 
 private func plan(
     _ bordered: Set<WindowID>, active: WindowID?, resize: Bool = false, hidden: Set<WindowID> = [],

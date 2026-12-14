@@ -25,7 +25,7 @@ public struct Viewport: Equatable, Sendable {
     public var frame: CGRect
     public var gap: CGFloat
 
-    public init(frame: CGRect, gap: CGFloat = 16) {
+    public init(frame: CGRect, gap: CGFloat) {
         self.frame = frame
         self.gap = gap
     }

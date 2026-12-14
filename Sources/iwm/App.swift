@@ -16,6 +16,8 @@ struct HotkeyPress {
     private let tilingEnabled: Bool
     private let guidedCheck: (name: String, steps: [CheckStep])?
     private var stateCheck: StateCheck?
+    private var store = ConfigStore()
+    private let configPath: String
     private let hotkeys = HotkeyCenter()
     private let queues = AXQueues()
     private let hud = Hud()
@@ -27,13 +29,16 @@ struct HotkeyPress {
     private let controller: Controller
     private let skyLightMissing: [String]
 
+    private let configItem = NSMenuItem()
+    private let configMoreItem = NSMenuItem()
     private let trustItem = NSMenuItem()
     private let settingsItem = NSMenuItem()
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
 
-    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool, widthCheckEnabled: Bool, borderCheckEnabled: Bool, mouseCheckEnabled: Bool) {
+    init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool, widthCheckEnabled: Bool, borderCheckEnabled: Bool, mouseCheckEnabled: Bool, configCheckEnabled: Bool, configPath: String) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
+        self.configPath = configPath
         tilingEnabled = !hotkeyCheckEnabled && !stateCheckEnabled
         if stateCheckEnabled {
             guidedCheck = ("state-check", StateCheck.stateSteps)
@@ -47,6 +52,8 @@ struct HotkeyPress {
             guidedCheck = ("border-check", StateCheck.borderSteps)
         } else if mouseCheckEnabled {
             guidedCheck = ("mouse-check", StateCheck.mouseSteps)
+        } else if configCheckEnabled {
+            guidedCheck = ("config-check", StateCheck.configSteps)
         } else {
             guidedCheck = nil
         }
@@ -60,7 +67,7 @@ struct HotkeyPress {
             skyLightMissing = names
         }
         tracker = Tracker(skyLight: skyLight, queues: queues)
-        controller = Controller(tracker: tracker, queues: queues, skyLight: skyLight)
+        controller = Controller(tracker: tracker, queues: queues, skyLight: skyLight, config: store.config)
         tracker.controller = controller
     }
 
@@ -73,11 +80,13 @@ struct HotkeyPress {
         log("axTrusted=\(trusted)")
         if !skyLightMissing.isEmpty { log("SkyLight missing: \(skyLightMissing.joined(separator: ", "))") }
 
+        ConfigFile.load(path: configPath, into: &store)
+        controller.apply(store.config)
         setUpStatusItem()
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
         controller.onResizeModeChanged = { [weak self] isOn in self?.resizeModeChanged(isOn) }
-        hotkeys.setBindings(Config.default.activeBindings(resizeMode: false))
+        hotkeys.setBindings(store.config.activeBindings(resizeMode: false))
         startHotkeyCheck()
         startTrackerIfTrusted()
     }
@@ -95,15 +104,32 @@ struct HotkeyPress {
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let image = NSImage(systemSymbolName: "rectangle.split.3x1", accessibilityDescription: "iWM") {
-            image.isTemplate = true
-            item.button?.image = image
-        } else {
-            item.button?.title = "iWM"
-        }
         item.menu = makeMenu()
         statusItem = item
         updateTrustItems()
+        updateConfigStatus()
+    }
+
+    /// The menu's first item and the icon show whether the last config load had errors.
+    private func updateConfigStatus() {
+        let errors = store.errors
+        configItem.title = configTitle()
+        configMoreItem.title = "… and \(errors.count - 1) more"
+        configMoreItem.isHidden = errors.count < 2
+        let symbol = errors.isEmpty ? "rectangle.split.3x1" : "exclamationmark.triangle"
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "iWM") else {
+            statusItem?.button?.title = "iWM"
+            return
+        }
+        image.isTemplate = true
+        statusItem?.button?.title = ""
+        statusItem?.button?.image = image
+    }
+
+    private func configTitle() -> String {
+        if let first = store.errors.first { return "Config error, \(first)" }
+        guard store.source == .file else { return "Config: defaults (no file)" }
+        return "Config: \((configPath as NSString).abbreviatingWithTildeInPath)"
     }
 
     private func makeMenu() -> NSMenu {
@@ -119,12 +145,17 @@ struct HotkeyPress {
         lastHotkeyItem.title = "Last hotkey: —"
         lastHotkeyItem.isEnabled = false
 
+        configItem.isEnabled = false
+        configMoreItem.isEnabled = false
+        menu.addItem(configItem)
+        menu.addItem(configMoreItem)
         menu.addItem(trustItem)
         if !skyLightMissing.isEmpty { menu.addItem(makeMissingSkyLightItem()) }
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(pauseItem)
         menu.addItem(makeItem("Dump state", #selector(dumpState)))
+        menu.addItem(makeItem("Reload config", #selector(reloadConfig)))
         menu.addItem(makeItem("Hide state dump", #selector(hideDump)))
         menu.addItem(lastHotkeyItem)
         if hotkeyCheckEnabled { menu.addItem(makeItem("Skip check step", #selector(skipCheckStep))) }
@@ -166,6 +197,22 @@ struct HotkeyPress {
         let text = tracker.isStarted ? tracker.dump() : "Tracker not started: Accessibility not granted"
         log("dump state\n\(text)")
         hud.showDump(text.isEmpty ? "Nothing tracked" : text)
+    }
+
+    /// Re-reads the file. With errors nothing else changes; otherwise resize mode ends, the hotkeys
+    /// and the controller (borders, gap) take the new config.
+    @objc private func reloadConfig() {
+        log("reload config")
+        ConfigFile.load(path: configPath, into: &store)
+        updateConfigStatus()
+        guard store.errors.isEmpty else {
+            hud.flash(configTitle())
+            return
+        }
+        hud.flash("Config reloaded")
+        controller.exitResizeMode(reason: "config reload")
+        hotkeys.setBindings(store.config.activeBindings(resizeMode: false))
+        controller.apply(store.config)
     }
 
     @objc private func hideDump() {
@@ -235,7 +282,8 @@ struct HotkeyPress {
     private func resizeModeChanged(_ isOn: Bool) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { [weak self] in
-                self?.hotkeys.setBindings(Config.default.activeBindings(resizeMode: isOn))
+                guard let self else { return }
+                hotkeys.setBindings(store.config.activeBindings(resizeMode: isOn))
             }
         }
     }

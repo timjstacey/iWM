@@ -15,6 +15,7 @@ let delegate = AppDelegate(
     hotkeyCheckEnabled: arguments.contains("--hotkey-check"), stateCheckEnabled: arguments.contains("--state-check"),
     tileCheckEnabled: arguments.contains("--tile-check"), displayCheckEnabled: arguments.contains("--display-check"),
     widthCheckEnabled: arguments.contains("--width-check"),
-    borderCheckEnabled: arguments.contains("--border-check"), mouseCheckEnabled: arguments.contains("--mouse-check"))
+    borderCheckEnabled: arguments.contains("--border-check"), mouseCheckEnabled: arguments.contains("--mouse-check"),
+    configCheckEnabled: arguments.contains("--config-check"), configPath: ConfigFile.path(arguments: Array(arguments)))
 application.delegate = delegate
 application.run()
