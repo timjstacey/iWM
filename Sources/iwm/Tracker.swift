@@ -438,6 +438,7 @@ import IWMCore
         settle.record(event, at: ProcessInfo.processInfo.systemUptime)
         let focusedBefore = registry.focused
         let decisionsBefore = registry.windows.mapValues(\.decision)
+        let floatingBefore = registry.floatingBordered
         let intents = registry.apply(event)
         if let text = Self.summary(of: event) { log("event \(text)") }
         for intent in intents { log("intent \(intent)") }
@@ -445,6 +446,15 @@ import IWMCore
         syncSubscriptions()
         controller?.intents(intents)
         if let focused = registry.focused, focused != focusedBefore { controller?.focused(focused) }
+        logFloatingBordered(since: floatingBefore)
+    }
+
+    /// Tells the Controller when the set of floating windows that get a border changed.
+    private func logFloatingBordered(since before: Set<WindowID>) {
+        let after = registry.floatingBordered
+        guard after != before else { return }
+        log("border: floating \(after.count)")
+        controller?.floatingChanged()
     }
 
     /// Logs each window that now floats and did not before. A refused resize is logged by the Controller.

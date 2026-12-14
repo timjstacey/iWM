@@ -727,11 +727,19 @@ import IWMCore
     /// while paused, while a display change or a Space transition is open.
     private func updateBorders() {
         let isHidden = isPaused || isDisplayChangeOpen || tracker.nextQuietCheck(at: Self.now) != nil
-        let bordered: Set<WindowID> = isHidden ? [] : workspaces.activeWindows
+        let bordered: Set<WindowID> = isHidden ? [] : workspaces.activeWindows.union(tracker.registry.floatingBordered)
         borders.focused = activeWindow
         borders.apply(BorderPlan.colours(
             bordered: bordered, active: resizeMode.window ?? activeWindow, resizeMode: resizeMode.isOn, hidden: dragHidden,
             theme: config.borders), width: config.borders.width)
+    }
+
+    /// The floating windows that get a border changed (one appeared, hid or was floated). Through
+    /// `refreshBorders`: when the same event buffered intents (a Space switch, Meh+T back into a tile),
+    /// the tiles are stale until the flush, which redraws.
+    func floatingChanged() {
+        guard isStarted else { return }
+        refreshBorders()
     }
 
     /// A window moved or was resized (SkyLight 806/807). While the button is down the user is

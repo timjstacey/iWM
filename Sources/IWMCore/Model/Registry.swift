@@ -240,6 +240,39 @@ public struct Registry: Equatable, Sendable {
         return key
     }
 
+    // MARK: Floating borders
+
+    /// The floating standard app windows that are visible on an active Space: they get a border.
+    /// Dialogs, sheets, panels and other non-standard floats never do.
+    public var floatingBordered: Set<WindowID> {
+        Set(windows.values.filter(isFloatingBordered).map(\.id))
+    }
+
+    private func isFloatingBordered(_ record: WindowRecord) -> Bool {
+        guard let facts = record.facts, isStandard(facts), floatsAsApp(record), isVisible(record, facts: facts)
+        else { return false }
+        return true
+    }
+
+    private func isStandard(_ facts: WindowFacts) -> Bool {
+        facts.role == "AXWindow" && facts.subrole == "AXStandardWindow" && facts.layer == 0
+    }
+
+    private func floatsAsApp(_ record: WindowRecord) -> Bool {
+        switch record.decision {
+        case .manage?: return record.isUserFloated
+        case .float(.appException)?, .float(.noZoomButton)?, .float(.resizeRefused)?: return true
+        default: return false
+        }
+    }
+
+    private func isVisible(_ record: WindowRecord, facts: WindowFacts) -> Bool {
+        guard !facts.isFullScreen, !record.isMinimised, !record.isOrderedOut, !record.isTabHidden,
+            !record.isCarried, apps[record.pid]?.isHidden != true, let space = record.space
+        else { return false }
+        return displays.contains { $0.current == space && !$0.fullScreen.contains(space) && $0.spaces.contains(space) }
+    }
+
     // MARK: Intents
 
     private struct Snapshot {
