@@ -112,6 +112,14 @@ extension AXWindow {
         AXUIElementCreateApplication(pid)
     }
 
+    /// The app's focused window; nil when it has none or cannot be read.
+    static func focusedWindow(of pid: Int32) -> AXUIElement? {
+        guard let value = copy(application(pid), kAXFocusedWindowAttribute),
+            CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return (value as! AXUIElement)
+    }
+
     static func setPosition(_ element: AXUIElement, _ position: CGPoint, timeout: Float = timeout) -> AXError {
         var point = position
         guard let value = AXValueCreate(.cgPoint, &point) else { return .failure }

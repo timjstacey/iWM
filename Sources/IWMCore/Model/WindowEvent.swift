@@ -17,6 +17,7 @@ public enum WindowEvent: Equatable, Sendable {
     case orderedOut(WindowID)                               // SkyLight 816
     case orderedIn(WindowID)                                // SkyLight 815
     case resizeRefused(WindowID)                            // FrameWriter: the first layout write missed
+    case floatToggled(WindowID)                             // the user's float toggle
     // Apps
     case appLaunched(pid: Int32, bundleID: String?, name: String?)
     case appTerminated(pid: Int32)

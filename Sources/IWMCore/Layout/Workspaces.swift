@@ -63,6 +63,11 @@ public struct Workspaces: Equatable, Sendable {
 
     public func viewport(for display: String) -> Viewport? { viewports[display] }
 
+    /// The widest frame the layout can give any window on the display; nil without a viewport.
+    public func widestSlot(on display: String) -> CGFloat? {
+        viewports[display].map { Solver.widestSlot(in: $0, orientation: $0.orientation) }
+    }
+
     public func space(of window: WindowID) -> SpaceKey? {
         tiles.first { $0.value.contains(window) }?.key
     }

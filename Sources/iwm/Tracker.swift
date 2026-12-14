@@ -44,7 +44,7 @@ import IWMCore
         seedFromWindowServer()
         attachWindowsOnCurrentSpaces()
         if let front = NSWorkspace.shared.frontmostApplication, AppObserver.isManaged(front) {
-            feed(.appActivated(pid: front.processIdentifier))
+            activated(front.processIdentifier)
         }
         log("tracker started: \(registry.apps.count) apps, \(registry.windows.count) windows")
     }
@@ -63,6 +63,14 @@ import IWMCore
     /// When Settle will next be quiet (no Space transition or display change open); nil if it is now.
     func nextQuietCheck(at time: Double) -> Double? {
         settle.nextCheck(at: time)
+    }
+
+    /// The app came to the front: its activation, then its focused window. AX sends no focused-window
+    /// change when the app's own focused window stays the same, so without the read the Registry's
+    /// focus would stay on the previous app's window (or nil after launch).
+    private func activated(_ pid: Int32) {
+        feed(.appActivated(pid: pid))
+        if let element = AXWindow.focusedWindow(of: pid), let wid = AXWindow.windowID(element) { feed(.focused(wid)) }
     }
 
     /// An event from the Controller (the first-resize rule).
@@ -105,7 +113,7 @@ import IWMCore
         case .ax(let kind, let pid, let element): handle(kind, pid: pid, element: element)
         case .appLaunched(let app): launchAndObserve(app)
         case .appTerminated(let pid): terminate(pid)
-        case .appActivated(let pid): if isKnownOrLaunched(pid) { feed(.appActivated(pid: pid)) }
+        case .appActivated(let pid): if isKnownOrLaunched(pid) { activated(pid) }
         case .appHidden(let pid): feed(.appHidden(pid: pid))
         case .appShown(let pid): if isKnownOrLaunched(pid) { feed(.appShown(pid: pid)) }
         case .observerReady(let pid): observerReady(pid)

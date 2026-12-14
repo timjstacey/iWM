@@ -16,8 +16,6 @@ struct WriteJob: Sendable {
     var generation: UInt64 = 0
     /// Stamped by `FrameWriter.submit`; a job from an older epoch than the writer's is skipped.
     var epoch: UInt64 = 0
-    /// Puts a window back on screen: survives `cancelAll` and its result is never stale.
-    var isRestore = false
 }
 
 extension WindowOp {
@@ -107,7 +105,6 @@ private final class Epoch: @unchecked Sendable {
             newest[job.op.window] = generation
             return stamped
         }
-        let restoring = Set(jobs.filter(\.isRestore).map(\.generation))
         let app = appQueue(pid)
         app.queue.async { [weak self] in
             for job in jobs { app.latest[job.op.window] = job.generation }
@@ -116,7 +113,7 @@ private final class Epoch: @unchecked Sendable {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         var delivered = result
-                        delivered.isStale = result.isStale || (!restoring.contains(result.generation) && submittedEpoch != self.epoch.current)
+                        delivered.isStale = result.isStale || submittedEpoch != self.epoch.current
                         delivered.isNewest = self.newest[result.wid] == result.generation
                         self.onResult?(delivered)
                     }
@@ -125,7 +122,7 @@ private final class Epoch: @unchecked Sendable {
         }
     }
 
-    /// Starts a new epoch (restore jobs excepted): ops queued or waiting to retry from before it are skipped and reported
+    /// Starts a new epoch: ops queued or waiting to retry from before it are skipped and reported
     /// as stale, and results already running come back stale.
     func cancelAll() {
         epoch.bump()
@@ -183,7 +180,7 @@ private final class Epoch: @unchecked Sendable {
         _ submitted: [WriteJob], pid: Int32, app: AppQueue, isRetry: Bool, deliver: @escaping @Sendable (WriteResult) -> Void
     ) {
         let jobs = submitted.filter { job in
-            let isCurrent = job.isRestore || job.epoch == app.epoch.current
+            let isCurrent = job.epoch == app.epoch.current
             if !isCurrent { deliver(.cancelled(job)) }
             return isCurrent
         }
@@ -195,7 +192,7 @@ private final class Epoch: @unchecked Sendable {
 
         var retries: [WriteJob] = []
         for job in jobs {
-            guard job.isRestore || job.epoch == app.epoch.current else { deliver(.cancelled(job)); continue }
+            guard job.epoch == app.epoch.current else { deliver(.cancelled(job)); continue }
             let result = perform(job, timeout: AXWindow.timeout)
             guard result.error == .cannotComplete, !isRetry else { deliver(result); continue }
             if !app.isSlow { log("app pid \(pid) is slow") }
@@ -213,6 +210,12 @@ private final class Epoch: @unchecked Sendable {
         }
     }
 
+    /// Origin and width took; only the height differs.
+    nonisolated private static func isHeightOnlyMiss(asked: CGRect, got: CGRect) -> Bool {
+        abs(got.minX - asked.minX) <= 1 && abs(got.minY - asked.minY) <= 1
+            && (asked.width - 32)...(asked.width + 1) ~= got.width
+    }
+
     nonisolated private static func perform(_ job: WriteJob, timeout: Float) -> WriteResult {
         let element = job.window.element
         switch job.op {
@@ -223,7 +226,9 @@ private final class Epoch: @unchecked Sendable {
             ])
             var landed = AXWindow.frame(element, timeout: timeout)
             var error = first
-            if error == nil, let got = landed, !FramePlan.isHit(asked: rect, got: got) {
+            // A height-only miss is accepted (a minimum height in a short stack slot): no retry.
+            if error == nil, let got = landed, !FramePlan.isHit(asked: rect, got: got),
+                !isHeightOnlyMiss(asked: rect, got: got) {
                 error = attempt([
                     { AXWindow.setSize(element, rect.size, timeout: timeout) },
                     { AXWindow.setPosition(element, rect.origin, timeout: timeout) },

@@ -41,8 +41,21 @@ import IWMCore
     /// The latest hotkey action that came while intents were buffered or a transition was open.
     private var pendingAction: Action?
     private var echoTask: Task<Void, Never>?
+    /// Windows whose frame was written while the left mouse button was down: a drag in progress
+    /// overrides AX writes, so they are written again on release.
+    private var writtenDuringDrag: Set<WindowID> = []
+    private var dragWatcher: Task<Void, Never>?
 
     private static let focusEchoWindow = 0.3
+    /// How often the drag watcher looks at the mouse button.
+    private static let dragPoll = 0.05
+    /// How long after the button comes up before the windows are written again: macOS finishes a
+    /// drop after the release and puts the window back under the mouse, so an earlier write loses.
+    private static let dropSettle = 0.2
+    /// How long after that rewrite the windows' real frames are checked, once.
+    private static let dropCheck = 0.3
+    /// The longest the check waits for a rewrite held by a Space transition before it looks anyway.
+    private static let dropCheckCap = 2.0
     /// How long a flush held by an open display change waits before it looks again.
     private static let displayChangeRecheck = 0.1
     private static let quiet = IntentBuffer().quiet
@@ -118,8 +131,7 @@ import IWMCore
     /// the old geometry, so they are cancelled, and flushes wait for `displaysChanged`.
     func displaysChanging() {
         guard isStarted else { return }
-        // Paused: the restore writes and their retries must still run.
-        if !isPaused { writer.cancelAll() }
+        writer.cancelAll()
         isDisplayChangeOpen = true
         if DisplayInfo.current() != displays { sawDisplaySetChange = true }
     }
@@ -168,8 +180,9 @@ import IWMCore
         switch action {
         case .focus(let direction): moveFocus { workspaces.focus(direction, on: $0) }
         case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
-        case .toggleFullScreen, .toggleFloat, .toggleResizeMode, .exitResizeMode, .resize:
-            log("action \(action.name) not yet wired (phase 17/18)")
+        case .toggleFullScreen: toggleFullScreen()
+        case .toggleFloat: toggleFloat()
+        case .toggleResizeMode, .exitResizeMode, .resize: log("action \(action.name) not yet wired (phase 18)")
         }
     }
 
@@ -184,6 +197,9 @@ import IWMCore
     func pause() {
         guard isStarted, !isPaused else { return }
         flushTask?.cancel()
+        dragWatcher?.cancel()
+        dragWatcher = nil
+        writtenDuringDrag.removeAll()
         pendingDisplayChange = nil
         isPaused = true
         log("controller paused")
@@ -329,6 +345,7 @@ import IWMCore
         pids = pids.filter { workspaces.space(of: $0.key) != nil }
         written = written.filter { workspaces.space(of: $0.key) != nil }
         resizeJudged.formIntersection(pids.keys)
+        writtenDuringDrag.formIntersection(pids.keys)
     }
 
     // MARK: Adoption
@@ -344,7 +361,8 @@ import IWMCore
         return active + placed.map { .insert($0.0, into: $0.1) }
     }
 
-    /// The first flush inserts each Space's windows in their current left-to-right order (the leftmost becomes the master).
+    /// The first flush inserts each Space's windows in their current order on screen, by the
+    /// display's orientation (the first becomes the master).
     private func adoptionOrdered(_ intents: [LayoutIntent]) -> [LayoutIntent] {
         var inserts: [SpaceKey: [WindowID]] = [:]
         var others: [LayoutIntent] = []
@@ -354,7 +372,8 @@ import IWMCore
         }
         let frames = tracker.registry.windows.mapValues(\.frame)
         let ordered = inserts.keys.sorted { ($0.display, $0.space) < ($1.display, $1.space) }.flatMap { key in
-            adoptionOrder(Dictionary(uniqueKeysWithValues: inserts[key, default: []].map { ($0, frames[$0] ?? nil) }))
+            adoptionOrder(Dictionary(uniqueKeysWithValues: inserts[key, default: []].map { ($0, frames[$0] ?? nil) }),
+                orientation: workspaces.viewport(for: key.display)?.orientation ?? .landscape)
                 .map { LayoutIntent.insert($0, into: key) }
         }
         return others + ordered
@@ -396,6 +415,44 @@ import IWMCore
         guard let display = focusedDisplay() else { return }
         change(display)
         write()
+    }
+
+    /// Fills the display with the focused window, or puts it back; a window that now fills the
+    /// display is raised after its frame write. The window is the one macOS has focused, even if
+    /// its tile missed the click (an own-focus echo), and only on its display's active Space.
+    private func toggleFullScreen() {
+        guard let wid = frontWindow() else { return log("toggle-fullscreen ignored: no focused window") }
+        guard let key = workspaces.space(of: wid), workspaces.activeSpace(on: key.display) == key.space else {
+            return log("toggle-fullscreen ignored: \(wid.raw) \(label(of: wid)) is not tiled on an active Space")
+        }
+        let display = key.display
+        workspaces.focus(wid)
+        workspaces.toggleFullScreen(on: display)
+        write()
+        guard let space = workspaces.activeSpace(on: display),
+            let wid = workspaces.tile(SpaceKey(display: display, space: space))?.fullScreen
+        else { return }
+        focusWindow(wid)
+    }
+
+    /// Floats the focused window or puts it back; the Registry's intents move it out of or into its tile.
+    private func toggleFloat() {
+        guard let wid = frontWindow() else { return log("toggle-float ignored: no focused window") }
+        guard tracker.registry.windows[wid]?.decision == .manage else {
+            return log("toggle-float ignored: \(wid.raw) \(label(of: wid)) is not managed")
+        }
+        tracker.apply(.floatToggled(wid))
+    }
+
+    /// The window the frontmost app has focused now, read from AX; the Registry's focus when that
+    /// read fails. Read live because the Registry drops focus events for windows it holds no element
+    /// for (an open panel drawn by a separate service), and a focus event can arrive late.
+    private func frontWindow() -> WindowID? {
+        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let element = AXWindow.focusedWindow(of: pid), let wid = AXWindow.windowID(element) {
+            return wid
+        }
+        return tracker.registry.focused
     }
 
     private func focusedDisplay() -> String? {
@@ -454,6 +511,76 @@ import IWMCore
             byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op))
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
+        if NSEvent.pressedMouseButtons & 1 != 0 { watchDrag(ops.map(\.window)) }
+    }
+
+    /// Remembers the windows written during a drag and starts the watcher that writes them again
+    /// once the button is up. Polled: no event monitor, no extra permission.
+    private func watchDrag(_ windows: [WindowID]) {
+        guard !windows.isEmpty else { return }
+        writtenDuringDrag.formUnion(windows)
+        guard dragWatcher == nil else { return }
+        let watcher = Task { await watchUntilDropped() }
+        dragWatcher = watcher
+        Task {
+            await watcher.value
+            // A watcher cancelled by pause must not clear the slot of the one started after resume.
+            if dragWatcher == watcher { dragWatcher = nil }
+        }
+    }
+
+    private static var isMouseDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
+
+    /// Waits for the drag to end and the drop to settle, writes the windows again, then checks once
+    /// where they really are. A new drag at any point goes back to watching, keeping the windows.
+    /// `writtenDuringDrag` is read only once the button is up, so writes made while the watcher
+    /// waits (a carry after the click that started it) are included; any left after the check go
+    /// round again.
+    private func watchUntilDropped() async {
+        while !Task.isCancelled {
+            while !Task.isCancelled, Self.isMouseDown { try? await Task.sleep(for: .seconds(Self.dragPoll)) }
+            try? await Task.sleep(for: .seconds(Self.dropSettle))
+            guard !Task.isCancelled else { return }
+            if Self.isMouseDown { continue }
+            let windows = writtenDuringDrag.filter { workspaces.space(of: $0) != nil }
+            writtenDuringDrag.removeAll()
+            log("mouse up: rewriting \(windows.count) windows written during a drag")
+            for wid in windows { written[wid] = nil }
+            flushUnlessBuffered()
+            try? await Task.sleep(for: .seconds(Self.dropCheck))
+            guard !Task.isCancelled else { return }
+            if Self.isMouseDown { writtenDuringDrag.formUnion(windows); continue }
+            // A flush held by a Space transition has not rewritten them yet: wait for it (capped).
+            var waited = 0.0
+            while !Task.isCancelled, waited < Self.dropCheckCap, windows.contains(where: { written[$0] == nil && workspaces.space(of: $0) != nil }) {
+                try? await Task.sleep(for: .seconds(Self.dragPoll))
+                waited += Self.dragPoll
+            }
+            guard !Task.isCancelled else { return }
+            if waited > 0 { try? await Task.sleep(for: .seconds(Self.dropCheck)) }
+            checkDrop(windows)
+            if writtenDuringDrag.isEmpty { return }
+        }
+    }
+
+    /// Reads where the windows really are and writes again those whose origin is not where `written`
+    /// says. Only the origin: a drop moves a window, and size misses are the judge's (kitty's cell grid,
+    /// height misses).
+    private func checkDrop(_ windows: Set<WindowID>) {
+        var isOff = false
+        for wid in windows.sorted() where workspaces.space(of: wid) != nil {
+            guard case .frame(let want)? = written[wid], let element = tracker.element(of: wid),
+                let got = AXWindow.frame(element), !Self.isSameOrigin(got, FramePlan.rounded(want))
+            else { continue }
+            log("drop check \(wid.raw) \(label(of: wid)): at \(got), want \(want)")
+            written[wid] = nil
+            isOff = true
+        }
+        if isOff { flushUnlessBuffered() }
+    }
+
+    private static func isSameOrigin(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 1 && abs(a.minY - b.minY) <= 1
     }
 
     // MARK: Results
@@ -461,6 +588,7 @@ import IWMCore
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
+        guard workspaces.space(of: wid) != nil else { return log("write result \(wid.raw) \(label(of: wid)): not in a tile, ignored") }
         if let error = result.error {
             written[wid] = nil
             return log("write error \(wid.raw) \(label(of: wid)): AXError \(error.rawValue)")
@@ -508,7 +636,9 @@ import IWMCore
     /// Any other first miss floats the window; later ones are logged and accepted.
     private func judge(_ wid: WindowID, asked: CGRect, landed: CGRect) {
         switch widthJudge.judge(wid, asked: asked, got: landed) {
-        case .hit: resizeJudged.insert(wid)
+        case .hit:
+            resizeJudged.insert(wid)
+            logHeightMiss(wid, asked: asked, landed: landed)
         case .minimum(let minimum): learnMinimum(wid, minimum)
         case .retry:
             log("width miss \(wid.raw) \(label(of: wid)): got \(landed.width), asking again")
@@ -521,11 +651,17 @@ import IWMCore
         }
     }
 
-    /// A minimum beyond the viewport's `w − g` floats the window: below that it still fits the display's
-    /// visible frame. Otherwise the column takes it (capped at `w − 2g`) and the strip is written again.
+    /// A height miss is only logged: the window keeps its tile.
+    private func logHeightMiss(_ wid: WindowID, asked: CGRect, landed: CGRect) {
+        guard !((asked.height - 32)...(asked.height + 1) ~= landed.height) else { return }
+        log("height miss \(wid.raw) \(label(of: wid)): asked \(asked.height), got \(landed.height)")
+    }
+
+    /// A minimum beyond the widest slot the layout can give on the window's display floats the
+    /// window. Otherwise the tile takes it as a minimum width and is written again.
     private func learnMinimum(_ wid: WindowID, _ minimum: CGFloat) {
-        if let viewport = workspaces.space(of: wid).flatMap({ workspaces.viewport(for: $0.display) }),
-            minimum > viewport.frame.width - viewport.gap {
+        if let display = workspaces.space(of: wid)?.display, let widest = workspaces.widestSlot(on: display),
+            minimum > widest {
             log("float \(wid.raw) \(label(of: wid)): too wide (minimum width \(minimum))")
             return tracker.apply(.resizeRefused(wid))
         }

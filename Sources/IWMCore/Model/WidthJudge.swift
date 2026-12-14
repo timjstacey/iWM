@@ -14,6 +14,9 @@ public enum WidthVerdict: Equatable, Sendable {
 /// applied resize, so the first width-only miss is only a candidate; a second identical answer to the
 /// same ask confirms it.
 ///
+/// Only the origin and the width decide; the height may be anything, so a height miss never
+/// floats a window.
+///
 /// A width up to `slack` over the ask is a hit: an app that rounds its width up to a step would
 /// otherwise be learned as a minimum over ½ and pinned to full width, and within one gap it still fits
 /// without overlapping its neighbour.
@@ -27,8 +30,9 @@ public struct WidthJudge: Sendable {
 
     public mutating func judge(_ wid: WindowID, asked: CGRect, got: CGRect) -> WidthVerdict {
         let candidate = candidates.removeValue(forKey: wid)
-        if FramePlan.isHit(asked: asked, got: got) || isWithinSlack(asked: asked, got: got) { return .hit }
-        guard isWidthOnlyMiss(asked: asked, got: got) else { return .miss }
+        if isOriginHit(asked: asked, got: got), (asked.width - 32)...(asked.width + 1) ~= got.width { return .hit }
+        if isWithinSlack(asked: asked, got: got) { return .hit }
+        guard isWidthOver(asked: asked, got: got) else { return .miss }
         guard let candidate, isSameAsk(candidate.asked, asked) else {
             candidates[wid] = (asked, got.width)
             return .retry
@@ -45,12 +49,14 @@ public struct WidthJudge: Sendable {
     }
 
     private func isWithinSlack(asked: CGRect, got: CGRect) -> Bool {
-        isWidthOnlyMiss(asked: asked, got: got) && got.width <= asked.width + slack
+        isWidthOver(asked: asked, got: got) && got.width <= asked.width + slack
     }
 
-    private func isWidthOnlyMiss(asked: CGRect, got: CGRect) -> Bool {
+    private func isWidthOver(asked: CGRect, got: CGRect) -> Bool {
+        isOriginHit(asked: asked, got: got) && got.width > asked.width + 1
+    }
+
+    private func isOriginHit(asked: CGRect, got: CGRect) -> Bool {
         abs(got.minX - asked.minX) <= 1 && abs(got.minY - asked.minY) <= 1
-            && (asked.height - 32)...(asked.height + 1) ~= got.height
-            && got.width > asked.width + 1
     }
 }

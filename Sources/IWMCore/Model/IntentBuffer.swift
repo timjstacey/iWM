@@ -38,7 +38,7 @@ public struct IntentBuffer: Equatable, Sendable {
 }
 
 extension IntentBuffer {
-    /// Nets the batch per window against `placement` (the strips before the batch) and turns a
+    /// Nets the batch per window against `placement` (the tiles before the batch) and turns a
     /// remove plus an insert of another window of the same app into the same Space into a replace.
     /// Output order: removes, replaces, removed Spaces, active Spaces, inserts.
     public static func coalesce(
@@ -54,11 +54,11 @@ extension IntentBuffer {
             + activeSpaces(in: intents) + inserts.map { .insert($0.window, into: $0.key) }
     }
 
-    /// After a display change: windows that move from one strip to another go to the right end of
-    /// the target strip, in their old order. Input is `coalesce`'s output. The appends replace the
+    /// After a display change: windows that move from one tile to another go to the bottom of
+    /// the target tile's stack, in their old order. Input is `coalesce`'s output. The appends replace the
     /// inserts' block (they come first: sources on a connected display before those on a gone one,
     /// then by source display, source Space, then position in
-    /// that strip; an unknown position sorts last, by window), then the other inserts.
+    /// that tile; an unknown position sorts last, by window), then the other inserts.
     public static func appendingMoves(
         _ intents: [LayoutIntent], placement: (WindowID) -> SpaceKey?, index: (WindowID) -> Int?,
         isConnected: (String) -> Bool = { _ in true }
@@ -146,7 +146,7 @@ extension IntentBuffer {
     }
 
     /// Splits the nets into replaces, plain removes (by window) and plain inserts (by last insert).
-    /// Only a window that was in no strip before the batch can take over a column.
+    /// Only a window that was in no tile before the batch can take over a slot.
     private static func pair(
         _ nets: [WindowID: Net], dropped: Set<SpaceKey>, pid: (WindowID) -> Int32?
     ) -> (replaces: [LayoutIntent], removes: [WindowID], inserts: [Insert]) {

@@ -51,6 +51,8 @@ public struct WindowRecord: Equatable, Sendable {
     public var isTabHidden: Bool
     /// The first layout write missed; the window floats for good.
     public var isResizeRefused: Bool
+    /// The user floated it (Meh+T); it has no tile and keeps its frame. Only a second toggle clears it.
+    public var isUserFloated: Bool = false
     public var title: String?
     public var frame: CGRect?
     /// The tile the emitted intents put it in.
@@ -103,6 +105,7 @@ public struct Registry: Equatable, Sendable {
         case .orderedOut(let window): windows[window]?.isOrderedOut = true
         case .orderedIn(let window): orderedIn(window)
         case .resizeRefused(let window): resizeRefused(window)
+        case .floatToggled(let window): floatToggled(window)
         case .appLaunched(let pid, let bundleID, let name): appLaunched(pid, bundleID: bundleID, name: name)
         case .appTerminated(let pid): appTerminated(pid)
         case .appActivated(let pid): frontApp = pid
@@ -164,6 +167,15 @@ public struct Registry: Equatable, Sendable {
         windows[window]?.decision = .float(.resizeRefused)
     }
 
+    /// Flips the flag of a window admission manages and that is in a tile or already user-floated;
+    /// any other window (native full screen, minimised, not managed) is left alone.
+    private mutating func floatToggled(_ window: WindowID) {
+        guard let record = windows[window], record.decision == .manage,
+            record.placement != nil || record.isUserFloated
+        else { return }
+        windows[window]?.isUserFloated.toggle()
+    }
+
     private mutating func remove(_ window: WindowID) {
         windows[window] = nil
         tombstones.insert(window)
@@ -219,7 +231,7 @@ public struct Registry: Equatable, Sendable {
     }
 
     private func placement(of record: WindowRecord) -> SpaceKey? {
-        if record.isTabHidden { return nil }
+        if record.isTabHidden || record.isUserFloated { return nil }
         if record.isCarried { return record.placement }
         guard record.decision == .manage, !record.isMinimised, record.facts?.isFullScreen == false,
             let space = record.space, let key = spaceKey(for: space),
@@ -298,17 +310,17 @@ public struct Registry: Equatable, Sendable {
     private func windowLine(_ record: WindowRecord) -> String {
         let app = apps[record.pid]
         let label = app?.name ?? app?.bundleID ?? "pid \(record.pid)"
-        var line = "    \(record.id.raw) \(label) \(decisionText(record.decision))"
+        var line = "    \(record.id.raw) \(label) \(decisionText(record.decision, isUserFloated: record.isUserFloated))"
         if record.isMinimised { line += " minimised" }
         if record.isTabHidden { line += " hidden tab" }
         if record.isCarried { line += " carried" }
         return line + " \"\(record.title ?? "")\""
     }
 
-    private func decisionText(_ decision: Admission.Decision?) -> String {
+    private func decisionText(_ decision: Admission.Decision?, isUserFloated: Bool) -> String {
         switch decision {
         case nil: return "undescribed"
-        case .manage?: return "managed"
+        case .manage?: return isUserFloated ? "floating (user)" : "managed"
         case .float(let reason)?: return "floating (\(reasonText(reason)))"
         }
     }
@@ -332,7 +344,7 @@ private extension WindowEvent {
         case .appeared(let window, _, _), .joinedSpace(let window, _, _), .leftSpace(let window, _),
             .gone(let window), .described(let window, _), .moved(let window, _), .resized(let window, _),
             .focused(let window), .titleChanged(let window, _), .minimised(let window), .restored(let window),
-            .orderedOut(let window), .orderedIn(let window), .resizeRefused(let window):
+            .orderedOut(let window), .orderedIn(let window), .resizeRefused(let window), .floatToggled(let window):
             return window
         default:
             return nil

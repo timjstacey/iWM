@@ -111,9 +111,10 @@ private func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGR
         #expect(judge.judge(1, asked: asked, got: gotWidth(940)) == .retry)
     }
 
-    @Test func aHeightMissIsAMiss() {
+    // Height is ignored: only the origin and the width decide (changed from "a height miss is a miss").
+    @Test func aWidthOverTheAskWithAWayOffHeightIsStillAWidthCandidate() {
         var judge = WidthJudge()
-        #expect(judge.judge(1, asked: asked, got: rect(16, 46, 500, 700)) == .miss)
+        #expect(judge.judge(1, asked: asked, got: rect(16, 46, 500, 700)) == .retry)
     }
 
     @Test func candidatesArePerWindow() {

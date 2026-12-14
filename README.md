@@ -1,11 +1,11 @@
 # iWM
 
-A small macOS window manager that gives Niri's scrolling-column workflow: each native Space on
-each display holds one horizontal strip of columns, and keyboard shortcuts move focus and columns
-along it. It runs with SIP on and needs only the Accessibility permission.
+A small macOS window manager that tiles in a master and stack layout: each native Space on each
+display holds one master window and a stack of the others, and keyboard shortcuts move focus and
+swap or move windows. It runs with SIP on and needs only the Accessibility permission.
 
-Status: M1 tiler working (tiling, Meh+H/L scrolling and Space-aware strips on every display). Plan and progress:
-`docs/plans/niri-tiler.md`.
+Status: phase 17, MVP on screen (master and stack on every display and Space, Meh+F full screen,
+Meh+T float). Plan and progress: `docs/plans/2026-12-14-master-stack.md`.
 
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
@@ -32,9 +32,9 @@ scripts/run.sh                  # launch build/iWM.app; logs to logs/iwm-<time>.
 scripts/run.sh --print-trust    # print whether iWM has the Accessibility grant, then exit
 scripts/run.sh --hotkey-check   # guided check that iWM's hotkeys fire in each app
 scripts/run.sh --state-check    # guided check that "Dump state" matches the screen (phase 09)
-scripts/run.sh --tile-check     # guided hand run of the tiler on the laptop and the Dell (phase 10)
-scripts/run.sh --display-check  # guided hand run of display unplug/replug (phase 11)
-scripts/run.sh --width-check    # guided hand run of widths and column moves on the laptop (phase 12)
+scripts/run.sh --tile-check     # guided hand run of master and stack tiling on the laptop (phase 17)
+scripts/run.sh --display-check  # guided hand run of display unplug/replug with master and stack tiles (phase 17)
+scripts/run.sh --width-check    # guided hand run of full screen, float and short stacks on the laptop (phase 17)
 ```
 
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps

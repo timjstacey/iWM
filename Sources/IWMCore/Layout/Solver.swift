@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// A frame for every window of a tile; nothing is parked.
+/// A frame for every window of a tile.
 public struct Layout: Equatable, Sendable {
     public var frames: [WindowID: CGRect]
     /// Its frame is already the whole visible frame; the Controller raises it.
@@ -27,8 +27,20 @@ public enum Solver {
         return layout
     }
 
+    /// The widest frame the layout gives any window: landscape caps the master at this share of
+    /// the usable width, portrait rows are full width.
+    private static let widestMasterShare: CGFloat = 0.9
+
+    /// The widest frame width any window can get in `viewport`.
+    public static func widestSlot(in viewport: Viewport, orientation: Orientation) -> CGFloat {
+        switch orientation {
+        case .landscape: return widestMasterShare * (viewport.frame.width - 3 * viewport.gap)
+        case .portrait: return viewport.frame.width - 2 * viewport.gap
+        }
+    }
+
     /// Master left, the stack right; the master gives way to the largest stack minimum, but its
-    /// own minimum wins. Neither column gets less than a tenth of the usable width.
+    /// own minimum wins. Neither side gets less than a tenth of the usable width.
     private static func landscape(
         _ tile: Tile, _ master: WindowID, _ viewport: Viewport, _ minimumWidths: [WindowID: CGFloat]
     ) -> [WindowID: CGRect] {
@@ -36,7 +48,7 @@ public enum Solver {
         let usable = area.width - 3 * g
         let stackMinimum = tile.stack.map { minimumWidths[$0] ?? 0 }.max() ?? 0
         let wanted = max(min(CGFloat(tile.ratio) * usable, usable - stackMinimum), minimumWidths[master] ?? 0)
-        let masterWidth = min(max(wanted, 0.1 * usable), 0.9 * usable)
+        let masterWidth = min(max(wanted, 0.1 * usable), widestMasterShare * usable)
         let stackX = area.minX + g + masterWidth + g
         var frames = [master: CGRect(x: area.minX + g, y: area.minY + g, width: masterWidth, height: area.height - 2 * g)]
         let heights = tile.weights.map { CGFloat($0) * (area.height - CGFloat(tile.stack.count + 1) * g) }
