@@ -6,8 +6,6 @@ swap or move windows. It runs with SIP on and needs only the Accessibility permi
 
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
-- Karabiner-Elements mapping Caps Lock to Meh (Ctrl+Option+Shift); Caps Lock+Cmd then gives
-  Hyper. iWM's bindings use Meh and Hyper.
 
 ## Signing identity (once per Mac)
 macOS ties the Accessibility grant to the app's signing identity, so iWM is signed with a stable
@@ -47,6 +45,10 @@ Security ▸ Accessibility. The grant survives rebuilds. Quit from the menu-bar 
 iWM reads `~/.config/iwm/config` (TOML) at launch and on "Reload config" in the menu. Copy
 `config.example.toml` there and edit it: it lists every key with its default, the chord and action
 names, and the value ranges. `--config <path>` reads another file.
+
+Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
+Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
+Caps Lock to Meh, and Caps Lock+Cmd to Hyper, is an optional convenience.
 
 ## Test
 ```sh

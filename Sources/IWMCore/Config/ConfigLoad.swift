@@ -19,6 +19,9 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
         case outOfRange(key: String, value: Double, range: ClosedRange<Double>)
         case syntax(TOMLError.Kind)
         case readFailed(String)
+        case badModifiers(key: String, value: String)
+        case modifiersNeedCtrlOrCmd(key: String)
+        case modifiersClash(key: String)
     }
 
     public let line: Int
@@ -45,6 +48,10 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
             return "\"\(key)\" is \(Self.number(value)), must be \(Self.number(range.lowerBound)) to \(Self.number(range.upperBound))"
         case .syntax(let kind): return kind.message
         case .readFailed(let message): return "cannot read the file: \(message)"
+        case .badModifiers(let key, let value):
+            return "\"\(key)\" is \"\(value)\"; use modifier names joined by \"+\": ctrl, opt, shift, cmd, meh, hyper"
+        case .modifiersNeedCtrlOrCmd(let key): return "\"\(key)\" needs ctrl or cmd (other keys type characters)"
+        case .modifiersClash(let key): return "\"\(key)\" is the same as the other of mod1 and mod2"
         }
     }
 
@@ -139,9 +146,13 @@ extension Config {
 private struct ConfigLoader {
     var config = Config.default
     var errors: [ConfigError] = []
+    /// The lines of the mod1 and mod2 entries that were read without error.
+    private var modLines: [String: Int] = [:]
 
     mutating func read(_ document: TOMLDocument) {
         for entry in document.root { readRoot(entry) }
+        checkModsDiffer()
+        (config.bindings, config.resizeBindings) = Config.defaultBindings(mod1: config.mod1, mod2: config.mod2)
         for table in document.tables { readTable(table) }
     }
 
@@ -152,6 +163,8 @@ private struct ConfigLoader {
     private mutating func readRoot(_ entry: TOMLEntry) {
         switch entry.key {
         case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
+        case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
+        case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
         case "borders", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
         default: fail(entry.line, .unknownKey(entry.key))
         }
@@ -165,6 +178,36 @@ private struct ConfigLoader {
         case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
         default: fail(table.line, .unknownTable(table.name))
         }
+    }
+
+    // MARK: Modifiers
+
+    /// The entry's modifier list, which must include ctrl or cmd.
+    private mutating func modifiers(_ entry: TOMLEntry, key: String) -> Modifiers? {
+        guard case .string(let text) = entry.value else {
+            fail(entry.line, .wrongType(key: key, expected: .string))
+            return nil
+        }
+        var modifiers: Modifiers = []
+        for part in text.lowercased().split(separator: "+", omittingEmptySubsequences: false) {
+            guard let parsed = KeyChord.modifiers(named: String(part)) else {
+                fail(entry.line, .badModifiers(key: key, value: text))
+                return nil
+            }
+            modifiers.formUnion(parsed)
+        }
+        guard !modifiers.isDisjoint(with: [.control, .command]) else {
+            fail(entry.line, .modifiersNeedCtrlOrCmd(key: key))
+            return nil
+        }
+        modLines[key] = entry.line
+        return modifiers
+    }
+
+    /// mod1 and mod2 must differ: the clash is on the later of the two lines set in the file.
+    private mutating func checkModsDiffer() {
+        guard config.mod1 == config.mod2, let last = modLines.max(by: { $0.value < $1.value }) else { return }
+        fail(last.value, .modifiersClash(key: last.key))
     }
 
     // MARK: Numbers and colours
@@ -222,14 +265,14 @@ private struct ConfigLoader {
             guard let binding = binding(entry, in: table.name, kind: kind) else { continue }
             read.append((binding, entry.line))
         }
-        for problem in Bindings.problems(in: read.map(\.binding), table: kind) {
+        for problem in Bindings.problems(in: read.map(\.binding), table: kind, mod1: config.mod1) {
             fail(line(of: problem, in: read.map { ($0.binding.chord, $0.line) }), problemKind(problem))
         }
         return errors.count == before ? read.map(\.binding) : nil
     }
 
     private mutating func binding(_ entry: TOMLEntry, in table: String, kind: BindingTable) -> Binding? {
-        let chord = KeyChord(name: entry.key)
+        let chord = KeyChord(name: entry.key, mod1: config.mod1, mod2: config.mod2)
         if chord == nil { fail(entry.line, .unknownChord(entry.key)) }
         guard case .string(let name) = entry.value else {
             fail(entry.line, .wrongType(key: "\(table).\(entry.key)", expected: .string))

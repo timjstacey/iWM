@@ -90,7 +90,7 @@ struct HotkeyPress {
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
         controller.onResizeModeChanged = { [weak self] isOn in self?.resizeModeChanged(isOn) }
-        hotkeys.setBindings(store.config.activeBindings(resizeMode: false))
+        hotkeys.setBindings(store.config.activeBindings(resizeMode: false), mod1: store.config.mod1)
         startHotkeyCheck()
         startTrackerIfTrusted()
     }
@@ -215,7 +215,7 @@ struct HotkeyPress {
         }
         hud.flash("Config reloaded")
         controller.exitResizeMode(reason: "config reload")
-        hotkeys.setBindings(store.config.activeBindings(resizeMode: false))
+        hotkeys.setBindings(store.config.activeBindings(resizeMode: false), mod1: store.config.mod1)
         controller.apply(store.config)
     }
 
@@ -287,7 +287,7 @@ struct HotkeyPress {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { [weak self] in
                 guard let self else { return }
-                hotkeys.setBindings(store.config.activeBindings(resizeMode: isOn))
+                hotkeys.setBindings(store.config.activeBindings(resizeMode: isOn), mod1: store.config.mod1)
             }
         }
     }

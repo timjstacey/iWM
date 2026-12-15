@@ -54,12 +54,13 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// Parses a lower- or mixed-case name such as `meh+h`, `hyper+j`, `escape` or `ctrl+opt+x`.
-    public init?(name: String) {
+    /// `mod1` and `mod2` stand for the given modifier sets.
+    public init?(name: String, mod1: Modifiers = .meh, mod2: Modifiers = .hyper) {
         var parts = name.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
         guard let key = parts.popLast().flatMap({ keyNames[$0] }) else { return nil }
         var modifiers: Modifiers = []
         for part in parts {
-            guard let parsed = Self.modifiers(named: part) else { return nil }
+            guard let parsed = Self.modifiers(named: part, mod1: mod1, mod2: mod2) else { return nil }
             modifiers.formUnion(parsed)
         }
         self.init(key, modifiers)
@@ -76,7 +77,10 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
         modifierName(meh: "Meh", hyper: "Hyper", parts: ["Ctrl", "Opt", "Shift", "Cmd"]) + "+" + keyName
     }
 
-    private static func modifiers(named name: String) -> Modifiers? {
+    /// The modifiers a name stands for: meh, hyper, one key, or `mod1` / `mod2` when they are given.
+    static func modifiers(named name: String, mod1: Modifiers? = nil, mod2: Modifiers? = nil) -> Modifiers? {
+        if name == "mod1" { return mod1 }
+        if name == "mod2" { return mod2 }
         if name == "meh" { return .meh }
         if name == "hyper" { return .hyper }
         return modifierNames.first { $0.1 == name }?.0
@@ -147,14 +151,20 @@ public struct Binding: Hashable, Sendable {
 }
 
 public enum Bindings {
-    /// Chords owned by the user's native Space shortcuts; iWM never binds them.
-    public static let reserved: Set<KeyChord> = Set(
-        KeyCode.digits.map { KeyChord($0, .meh) }
-            + [KeyChord(KeyCode.leftArrow, .meh), KeyChord(KeyCode.rightArrow, .meh)]
-    )
+    /// Chords owned by the user's native Space shortcuts, which follow `mod1`; iWM never binds them.
+    public static func reserved(mod1: Modifiers) -> Set<KeyChord> {
+        Set(
+            KeyCode.digits.map { KeyChord($0, mod1) }
+                + [KeyChord(KeyCode.leftArrow, mod1), KeyChord(KeyCode.rightArrow, mod1)]
+        )
+    }
+
+    /// The reserved chords under the default `mod1`, Meh.
+    public static let reserved: Set<KeyChord> = reserved(mod1: .meh)
 
     /// Reserved and duplicate chords of one table, in order of first appearance.
-    public static func problems(in bindings: [Binding], table: BindingTable) -> [BindingProblem] {
+    public static func problems(in bindings: [Binding], table: BindingTable, mod1: Modifiers = .meh) -> [BindingProblem] {
+        let reserved = reserved(mod1: mod1)
         var problems: [BindingProblem] = []
         var seen = Set<KeyChord>()
         var reportedReserved = Set<KeyChord>()
