@@ -27,6 +27,8 @@ private func defaults(replacing old: Modifiers, with new: Modifiers) -> Config {
     var config = Config.default
     config.bindings = swap(config.bindings)
     config.resizeBindings = swap(config.resizeBindings)
+    if config.mod1 == old { config.mod1 = new }
+    if config.mod2 == old { config.mod2 = new }
     return config
 }
 
@@ -78,6 +80,17 @@ private func chords(_ bindings: [Binding]) -> [KeyChord: Action] {
     @Test func mod2AloneKeepsFocusOnMeh() throws {
         let config = try good("mod2 = \"ctrl+cmd\"")
         #expect(chords(config.bindings)[KeyChord(KeyCode.h, .meh)] == .focus(.left))
+    }
+
+    @Test func theLoadedConfigCarriesTheMods() throws {
+        let config = try good("mod1 = \"ctrl+opt\"\nmod2 = \"ctrl+cmd\"")
+        #expect(config.mod1 == ctrlOpt)
+        #expect(config.mod2 == ctrlCmd)
+    }
+
+    @Test func configsThatDifferOnlyInModsAreNotEqual() throws {
+        let text = "[bindings]\n\"meh+h\" = \"focus-left\"\n[resize-bindings]\n\"escape\" = \"exit-resize-mode\""
+        #expect(try good("mod1 = \"ctrl+opt\"\n" + text) != good(text))
     }
 
     @Test func gapStillReadsAlongsideTheModKeys() throws {
