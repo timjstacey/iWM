@@ -4,16 +4,16 @@
 # icon shows a warning and the first error with its line, and iWM keeps the last good config.
 #
 # Chord names, written in quotes: modifiers joined by "+", then the key.
-#   modifiers  meh (ctrl+opt+shift), hyper (meh+cmd), ctrl, opt, shift, cmd
+#   modifiers  mod1, mod2 (set below), meh (ctrl+opt+shift), hyper (meh+cmd), ctrl, opt, shift, cmd
 #   keys       a-z, 1-9, left, right, escape
-#   examples   "meh+h", "hyper+j", "ctrl+opt+x", "escape"
-# Reserved, never bound: Meh+1 to Meh+9 and Meh+left / Meh+right (they switch Spaces).
+#   examples   "mod1+h", "mod2+j", "ctrl+opt+x", "escape"
+# Reserved, never bound: mod1+1 to mod1+9 and mod1+left / mod1+right (they switch Spaces).
 #
 # A [bindings] or [resize-bindings] table in the file replaces the whole default table, so
 # copy the full table and edit it. A table that is left out keeps its defaults. A chord may
 # appear once per table, and the same chord may be in both tables.
 #
-# In [bindings] every chord needs ctrl or cmd (meh and hyper have them): shift or opt alone, or a bare
+# In [bindings] every chord needs ctrl or cmd (mod1 and mod2 have them): shift or opt alone, or a bare
 # key, would type characters, so they are rejected. [resize-bindings] is active in resize mode alone,
 # so it also allows bare keys such as "escape" or "h".
 #
@@ -23,6 +23,13 @@
 #   resize-left  resize-down  resize-up  resize-right
 #   toggle-fullscreen   toggle-float   toggle-resize-mode   exit-resize-mode
 #   send-to-desktop-1 to send-to-desktop-9   (send the focused window to Desktop N)
+
+# The two modifier sets the default bindings use, written as modifier names joined by "+" with no
+# key: ctrl, opt, shift, cmd, meh, hyper. Each needs ctrl or cmd, and the two must differ.
+# mod1 is the main one: focus, resize, and the reserved Space chords.
+mod1 = "meh"
+# mod2 is the second one: move and send-to-desktop.
+mod2 = "hyper"
 
 # Points between windows and at the edges of the visible frame, 0 to 64.
 gap = 10
@@ -36,32 +43,32 @@ inactive = "#181825"    # every other window (Mocha mantle)
 resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
 
 [bindings]
-"meh+h" = "focus-left"
-"meh+j" = "focus-down"
-"meh+k" = "focus-up"
-"meh+l" = "focus-right"
-"hyper+h" = "move-left"
-"hyper+j" = "move-down"
-"hyper+k" = "move-up"
-"hyper+l" = "move-right"
-"meh+f" = "toggle-fullscreen"
-"meh+t" = "toggle-float"
-"meh+r" = "toggle-resize-mode"
-"hyper+1" = "send-to-desktop-1"
-"hyper+2" = "send-to-desktop-2"
-"hyper+3" = "send-to-desktop-3"
-"hyper+4" = "send-to-desktop-4"
-"hyper+5" = "send-to-desktop-5"
-"hyper+6" = "send-to-desktop-6"
-"hyper+7" = "send-to-desktop-7"
-"hyper+8" = "send-to-desktop-8"
-"hyper+9" = "send-to-desktop-9"
+"mod1+h" = "focus-left"
+"mod1+j" = "focus-down"
+"mod1+k" = "focus-up"
+"mod1+l" = "focus-right"
+"mod2+h" = "move-left"
+"mod2+j" = "move-down"
+"mod2+k" = "move-up"
+"mod2+l" = "move-right"
+"mod1+f" = "toggle-fullscreen"
+"mod1+t" = "toggle-float"
+"mod1+r" = "toggle-resize-mode"
+"mod2+1" = "send-to-desktop-1"
+"mod2+2" = "send-to-desktop-2"
+"mod2+3" = "send-to-desktop-3"
+"mod2+4" = "send-to-desktop-4"
+"mod2+5" = "send-to-desktop-5"
+"mod2+6" = "send-to-desktop-6"
+"mod2+7" = "send-to-desktop-7"
+"mod2+8" = "send-to-desktop-8"
+"mod2+9" = "send-to-desktop-9"
 
 # Laid over [bindings] while resize mode is on.
 [resize-bindings]
-"meh+h" = "resize-left"
-"meh+j" = "resize-down"
-"meh+k" = "resize-up"
-"meh+l" = "resize-right"
-"meh+r" = "toggle-resize-mode"
+"mod1+h" = "resize-left"
+"mod1+j" = "resize-down"
+"mod1+k" = "resize-up"
+"mod1+l" = "resize-right"
+"mod1+r" = "toggle-resize-mode"
 "escape" = "exit-resize-mode"

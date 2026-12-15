@@ -14,14 +14,14 @@ import IWMCore
     private var actionsByID: [UInt32: () -> Void] = [:]
     private var nextActionID: UInt32 = 1000
 
-    /// Replaces the action bindings with `table`, skipping reserved chords. The guided-check chords
+    /// Replaces the action bindings with `table`, skipping the chords reserved under `mod1`. The guided-check chords
     /// and the handler stay. The problems are the main-table problems of the table.
-    func setBindings(_ table: [KeyChord: Action]) {
+    func setBindings(_ table: [KeyChord: Action], mod1: Modifiers) {
         for ref in bindingRefs { UnregisterEventHotKey(ref) }
         bindingRefs.removeAll()
         bindingsByID.removeAll()
         let bindings = table.map { Binding($0.key, $0.value) }.sorted { $0.action.name < $1.action.name }
-        let problems = Bindings.problems(in: bindings, table: .main)
+        let problems = Bindings.problems(in: bindings, table: .main, mod1: mod1)
         for problem in problems { log("binding problem: \(problem)") }
         let reserved = Set(problems.compactMap { problem -> KeyChord? in
             guard case .reserved(let chord, _) = problem else { return nil }

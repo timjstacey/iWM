@@ -6,8 +6,6 @@ swap or move windows. It runs with SIP on and needs only the Accessibility permi
 
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
-- Karabiner-Elements mapping Caps Lock to Meh (Ctrl+Option+Shift); Caps Lock+Cmd then gives
-  Hyper. iWM's bindings use Meh and Hyper.
 
 ## Signing identity (once per Mac)
 macOS ties the Accessibility grant to the app's signing identity, so iWM is signed with a stable
@@ -47,6 +45,22 @@ Security ▸ Accessibility. The grant survives rebuilds. Quit from the menu-bar 
 iWM reads `~/.config/iwm/config` (TOML) at launch and on "Reload config" in the menu. Copy
 `config.example.toml` there and edit it: it lists every key with its default, the chord and action
 names, and the value ranges. `--config <path>` reads another file.
+
+Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
+Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
+Caps Lock to Meh, and Caps Lock+Cmd to Hyper, is an optional convenience.
+
+## macOS Space shortcuts (required for send-to-desktop)
+iWM leaves Space switching to macOS and sends a window to Desktop N by holding its title bar and
+pressing `mod1`+N. Set these up once, with your `mod1` (Meh by default):
+
+1. Create the Desktops you want in Mission Control (up to 9 per display).
+2. System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Mission Control: set "Switch to Desktop 1"
+   to "Switch to Desktop 9" to `mod1`+1 … `mod1`+9. macOS only lists a Desktop once it exists.
+3. Optionally set "Move left a space" and "Move right a space" to `mod1`+← and `mod1`+→.
+
+iWM never binds `mod1`+1–9 or `mod1`+←/→, so these shortcuts stay with macOS. Without them,
+send-to-desktop does nothing. After changing `mod1`, change the shortcuts to match.
 
 ## Test
 ```sh
