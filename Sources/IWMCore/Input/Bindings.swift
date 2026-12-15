@@ -67,9 +67,9 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 
     /// The lower-case name `init(name:)` reads, such as `meh+h` or `ctrl+opt+x`.
     public var name: String {
-        let key = keyNames.first { $0.value == key }?.key ?? "key\(key)"
-        guard !modifiers.isEmpty else { return key }
-        return modifierName(meh: "meh", hyper: "hyper", parts: modifierNames.map { $0.1 }) + "+" + key
+        let keyText = keyNames.first { $0.value == key }?.key ?? "key\(key)"
+        guard !modifiers.isEmpty else { return keyText }
+        return modifierName(meh: "meh", hyper: "hyper", parts: modifierNames.map { $0.1 }) + "+" + keyText
     }
 
     public var description: String {
