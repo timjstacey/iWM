@@ -10,15 +10,31 @@ if [[ ! -d build/iWM.app ]]; then
     exit 1
 fi
 relaunch_installed=
+caffeinate_pid=
+tail_pid=
+# Restarts the installed copy only when no iWM runs by then: after Ctrl-C the dev copy may live on.
+cleanup() {
+    kill ${caffeinate_pid:+$caffeinate_pid} ${tail_pid:+$tail_pid} 2>/dev/null || true
+    [[ -n $relaunch_installed ]] || return 0
+    iwm_lookup
+    [[ $iwm_path != $installed_app ]] || return 0
+    if [[ -n $iwm_pid ]]; then
+        echo "installed iWM not restarted: a dev copy is still running"
+        return 0
+    fi
+    open $installed_app || true
+}
+trap cleanup EXIT
+
 iwm_lookup
 if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
-    echo "error: iWM is already running from $iwm_path; quit it first." >&2
+    iwm_refusal >&2
     exit 1
 fi
 if [[ -n $iwm_pid ]]; then
     echo "Quitting the installed iWM (pid $iwm_pid); it restarts when this run ends."
-    iwm_quit $iwm_pid || exit 1
     relaunch_installed=1
+    iwm_quit $iwm_pid || exit 1
 fi
 
 mkdir -p logs
@@ -37,8 +53,6 @@ log="$PWD/logs/iwm-$(date +%Y%m%d-%H%M%S).log"
 
 caffeinate -dimu -t 86400 &
 caffeinate_pid=$!
-tail_pid=
-trap 'kill $caffeinate_pid ${tail_pid:+$tail_pid} 2>/dev/null || true; [[ -z $relaunch_installed ]] || open $installed_app || true' EXIT
 
 tail -q -n +1 -F $log $log.err &
 tail_pid=$!

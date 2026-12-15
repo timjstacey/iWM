@@ -6,13 +6,19 @@ set -euo pipefail
 cd "${0:A:h}/.."
 source scripts/lib/iwm-proc.zsh
 
+refuse_if_dev_copy() {
+    iwm_lookup
+    if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
+        iwm_refusal >&2
+        exit 1
+    fi
+}
+
+# make-app.sh deletes build/iWM.app, so check first. The installed copy keeps running during the build.
+refuse_if_dev_copy
 scripts/make-app.sh
 
-iwm_lookup
-if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
-    echo "error: a dev iWM is running from $iwm_path; quit it first." >&2
-    exit 1
-fi
+refuse_if_dev_copy
 if [[ -n $iwm_pid ]]; then
     echo "Quitting the installed iWM (pid $iwm_pid)"
     iwm_quit $iwm_pid || exit 1

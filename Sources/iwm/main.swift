@@ -10,12 +10,15 @@ if arguments.contains("--print-trust") {
     exit(0)
 }
 
-// SIGTERM quits through NSApp.terminate, so applicationWillTerminate runs.
+// SIGTERM quits through NSApp.terminate, so applicationWillTerminate runs. The source runs off the
+// main queue, so a hung main thread still exits: after 5 s exit(0) (iwm_quit in the scripts waits 10 s).
 signal(SIGTERM, SIG_IGN)
-let terminateSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+let signalQueue = DispatchQueue(label: "iwm.sigterm")
+let terminateSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
 terminateSource.setEventHandler {
     log("SIGTERM: quitting")
-    NSApp.terminate(nil)
+    DispatchQueue.main.async { NSApp.terminate(nil) }
+    signalQueue.asyncAfter(deadline: .now() + 5) { exit(0) }
 }
 terminateSource.resume()
 

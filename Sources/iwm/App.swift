@@ -249,18 +249,22 @@ struct HotkeyPress {
     private func updateLoginItem() {
         guard Bundle.main.bundlePath == Self.installedPath else {
             loginItem.title = "Launch at Login (installed copy only)"
-            loginItem.isEnabled = false
+            loginItem.action = nil  // an item without an action is greyed out by autoenable
             loginItem.state = .off
             return
         }
         let status = SMAppService.mainApp.status
-        loginItem.isEnabled = true
+        loginItem.action = #selector(toggleLoginItem)
         loginItem.state = status == .enabled ? .on : .off
         loginItem.title = status == .requiresApproval ? "Launch at Login (approve in Settings)" : "Launch at Login"
     }
 
     /// Never registers on its own: only a click does.
     @objc private func toggleLoginItem() {
+        guard Bundle.main.bundlePath == Self.installedPath else {
+            log("loginItem: ignored, not the installed copy")
+            return
+        }
         let service = SMAppService.mainApp
         let before = service.status
         do {
