@@ -350,8 +350,7 @@ struct HotkeyPress {
             "hotkey \(binding.chord) → \(binding.action) | app=\(press.appName) (\(press.bundleID))"
                 + (focus.map { " | focus=\($0)" } ?? ""))
         lastHotkeyItem.title = "Last hotkey: \(binding.chord) in \(press.appName)"
-        let flash = hotkeyCheck?.record(press) ?? "\(binding.chord) in \(press.appName)"
-        hud.flash(flash)
+        if let flash = hotkeyCheck?.record(press) { hud.flash(flash) }
         if tilingEnabled { controller.perform(binding.action) }
     }
 
