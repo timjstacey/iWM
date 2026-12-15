@@ -28,8 +28,8 @@ private func colour(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Colour { Colour(r: r,
         #expect(Config.default.gap == 10)
     }
 
-    @Test func defaultBorderWidthIsFour() {
-        #expect(Config.default.borders.width == 4)
+    @Test func defaultBorderWidthIsTwo() {
+        #expect(Config.default.borders.width == 2)
     }
 
     @Test func defaultColoursAreUnchanged() {
@@ -61,7 +61,7 @@ private func colour(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Colour { Colour(r: r,
         #expect(try good(text) == expected)
     }
 
-    @Test(arguments: [("width = 2", 2.0), ("width = 2.5", 2.5), ("width = 1", 1), ("width = 16", 16)])
+    @Test(arguments: [("width = 3", 3.0), ("width = 2.5", 2.5), ("width = 1", 1), ("width = 16", 16)])
     func theBorderWidthIsRead(text: String, width: Double) throws {
         var expected = Config.default
         expected.borders.width = CGFloat(width)

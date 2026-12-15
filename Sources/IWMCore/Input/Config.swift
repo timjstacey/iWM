@@ -107,7 +107,7 @@ public struct Config: Equatable, Sendable {
             bindings: tables.main, resizeBindings: tables.resize,
             borders: BorderTheme(
                 active: Colour(r: 0xfa, g: 0xb3, b: 0x87), inactive: Colour(r: 0x18, g: 0x18, b: 0x25),
-                resize: Colour(r: 0xf3, g: 0x8b, b: 0xa8), width: 4),
+                resize: Colour(r: 0xf3, g: 0x8b, b: 0xa8), width: 2),
             gap: 10, mod1: mod1, mod2: mod2)
     }
 
