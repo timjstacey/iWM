@@ -38,7 +38,7 @@ iwm_refusal() {
 iwm_quit() {
     local pid=$1 i
     if ! kill -TERM $pid 2>/dev/null; then
-        ps -p $pid >/dev/null || return 0
+        ps -p $pid >/dev/null 2>&1 || return 0
         echo "error: cannot signal iWM (pid $pid)." >&2
         return 1
     fi
