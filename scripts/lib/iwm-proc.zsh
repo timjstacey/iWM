@@ -3,7 +3,7 @@
 
 installed_app=/Applications/iWM.app
 
-# Finds every running iwm process (pgrep -x iwm) and reads its executable with ps, so a bundled,
+# Finds every iwm process of this user (pgrep -x -U $UID iwm) and reads its executable with ps, so a bundled,
 # an installed and an unbundled (swift run) copy are all seen.
 # Sets installed_pid to the copy running from /Applications/iWM.app, and other_pid and other_path to
 # the first other copy (other_path is its bundle path, or "unbundled"). Empty means none.
@@ -12,7 +12,7 @@ iwm_lookup() {
     other_pid=
     other_path=
     local pid exe suffix=/Contents/MacOS/iwm
-    for pid in ${(f)"$(pgrep -x iwm || true)"}; do
+    for pid in ${(f)"$(pgrep -x -U $UID iwm || true)"}; do
         exe=$(ps -o comm= -p $pid 2>/dev/null) || continue
         if [[ $exe == $installed_app$suffix ]]; then
             installed_pid=$pid
@@ -37,7 +37,11 @@ iwm_refusal() {
 # Sends TERM to the given pid only, then waits up to 10 s for it to exit. Never kill -9.
 iwm_quit() {
     local pid=$1 i
-    kill -TERM $pid 2>/dev/null || return 0
+    if ! kill -TERM $pid 2>/dev/null; then
+        ps -p $pid >/dev/null || return 0
+        echo "error: cannot signal iWM (pid $pid)." >&2
+        return 1
+    fi
     for i in {1..50}; do
         kill -0 $pid 2>/dev/null || return 0
         sleep 0.2
