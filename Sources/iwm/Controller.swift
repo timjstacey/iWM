@@ -60,9 +60,17 @@ import IWMCore
     /// Actions that queued behind a front-window read, waiting for the flush to run them in order.
     private var heldActions: [Action] = []
     /// A height retry waiting to write the window again, per window.
+    /// True while a send-to-desktop is reading the close button or running its gesture.
+    var isSendInFlight: Bool { isSending }
+    /// A send-to-desktop is reading the close button or running its gesture.
+    private var isSending = false
+    /// Identifies the close-button read in flight, as `frontReadToken` does for the front-window read.
+    private var closeReadToken = 0
     private var heightRetries: [WindowID: Task<Void, Never>] = [:]
     /// Identifies the front-window read in flight; a result or a deadline that finds it changed is late.
     private var frontReadToken = 0
+    /// The same for the front-window read after a Space switch, so it never cancels a hotkey's read.
+    private var spaceFocusToken = 0
     /// The window macOS has focused, tracked or not; nil when none. It gets the active border.
     private var activeWindow: WindowID?
     private var borderRecheck: Task<Void, Never>?
@@ -78,6 +86,9 @@ import IWMCore
     private var dragged: Set<WindowID> = []
     /// The real frames of dragged windows after the release, applied by the next flush.
     private var pendingDrops: [WindowID: CGRect] = [:]
+    /// Windows that got an op, or a write result, while their tile was not on an active Space: written
+    /// again when it becomes active, so the first-resize and minimum rules see them as today.
+    private var offSpaceWritten: Set<WindowID> = []
     /// Windows already floated for a minimum width over their display's widest slot.
     private var floatedTooWide: Set<WindowID> = []
 
@@ -273,7 +284,7 @@ import IWMCore
         case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
         case .resize(let direction): resize(direction)
         case .exitResizeMode: if resizeMode.exit() { resizeModeChanged("escape") }
-        case .toggleFullScreen, .toggleFloat, .toggleResizeMode: runWithFrontWindow(action)
+        case .toggleFullScreen, .toggleFloat, .toggleResizeMode, .sendToDesktop: runWithFrontWindow(action)
         }
     }
 
@@ -302,6 +313,7 @@ import IWMCore
         case .toggleFullScreen: toggleFullScreen(front)
         case .toggleFloat: toggleFloat(front)
         case .toggleResizeMode: toggleResizeMode(front)
+        case .sendToDesktop(let number): sendToDesktop(number, front)
         case .focus, .move, .resize, .exitResizeMode: break
         }
     }
@@ -448,6 +460,7 @@ import IWMCore
             batch, placement: { wid in before.map { $0.space(of: wid) ?? current.space(of: wid) } ?? current.space(of: wid) },
             pid: { pids[$0] })
         if let displayChange { intents = appendingMoves(intents, before: displayChange.before) }
+        let spaceChanges = isAdopted && displayChange == nil ? Self.activeSpaceChanges(in: intents) : []
         let isAdopting = !isAdopted && intents.contains { if case .insert = $0 { return true } else { return false } }
         if isAdopting { intents = adoptionOrdered(intents) }
         workspaces.apply(intents)
@@ -470,6 +483,7 @@ import IWMCore
         pendingAction = nil
         for action in held { run(action) }
         updateBorders()
+        focusAfterSpaceSwitch(spaceChanges)
     }
 
     /// A queued window has no tile, so a buffered remove of it would net to nothing: dequeue it here.
@@ -613,6 +627,106 @@ import IWMCore
         tracker.apply(.floatToggled(wid))
     }
 
+    /// Carries the front window to Desktop `number` with the title-bar trick; see `SpaceSend`.
+    private func sendToDesktop(_ number: Int, _ front: WindowID?) {
+        guard !isSending else { return log("send-to-desktop \(number) ignored: a send is running") }
+        guard let wid = front else { return log("send-to-desktop \(number) ignored: no focused window") }
+        guard let element = tracker.element(of: wid), let pid = pid(of: wid) else {
+            return log("send-to-desktop \(number) ignored: \(wid.raw) \(label(of: wid)) has no AX element")
+        }
+        let registry = tracker.registry
+        guard let target = Desktops.space(number: number, in: registry.displays) else {
+            return log("send-to-desktop \(number) ignored: no such Desktop")
+        }
+        guard registry.windows[wid]?.space != target.space else { return }
+        isSending = true
+        readCloseButton(of: element, pid: pid) { [self] result in
+            switch result {
+            case .timedOut: finishIgnored(number, "close button read timed out")
+            case .read(nil): finishIgnored(number, "no close button")
+            case .read(let button?): startSend(number, wid, grabPoint: Desktops.grabPoint(closeButton: button))
+            }
+        }
+    }
+
+    private enum CloseButtonRead {
+        case read(CGRect?)
+        case timedOut
+    }
+
+    /// Reads the close button on the app's AX queue; a hung app times out as the front-window read does.
+    private func readCloseButton(of element: AXUIElement, pid: Int32, then use: @escaping @MainActor (CloseButtonRead) -> Void) {
+        closeReadToken += 1
+        let token = closeReadToken
+        let window = WindowElement(element: element)
+        queues.read(pid: pid, { AXWindow.closeButtonFrame(window.element) }) { [weak self] button in
+            guard let self, token == closeReadToken else { return }
+            closeReadToken += 1
+            use(.read(button))
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(Self.frontReadDeadline))
+            guard token == closeReadToken else { return }
+            closeReadToken += 1
+            use(.timedOut)
+        }
+    }
+
+    private func finishIgnored(_ number: Int, _ reason: String) {
+        isSending = false
+        log("send-to-desktop \(number) ignored: \(reason)")
+    }
+
+    /// Runs the gesture unless another window covers the grab point; `isSending` stays on until it ends.
+    private func startSend(_ number: Int, _ wid: WindowID, grabPoint: CGPoint) {
+        guard let top = SpaceSend.topWindow(at: grabPoint) else { return finishIgnored(number, "nothing at the grab point") }
+        guard top.wid == wid.raw else {
+            return finishIgnored(number, "\(wid.raw) is covered at the grab point by \(top.wid) \(top.owner)")
+        }
+        let description = "\(wid.raw) \(label(of: wid))"
+        Task {
+            let isCarried = await SpaceSend.send(number, grabPoint: grabPoint) { [weak self] in
+                self?.tracker.registry.windows[wid]?.isCarried == true
+            }
+            isSending = false
+            log("send-to-desktop \(number): \(description) \(isCarried ? "carried" : "missed")")
+        }
+    }
+
+    private static func activeSpaceChanges(in intents: [LayoutIntent]) -> [SpaceKey] {
+        intents.compactMap { intent in
+            guard case .setActiveSpace(let space, let display) = intent else { return nil }
+            return SpaceKey(display: display, space: space)
+        }
+    }
+
+    /// The display under the cursor, by the mouse location in global top-left coordinates.
+    private func cursorDisplay() -> String? {
+        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return nil }
+        let mouse = NSEvent.mouseLocation
+        let point = CGPoint(x: mouse.x, y: primaryHeight - mouse.y)
+        return displays.first { $0.geom.frame.contains(point) }?.uuid
+    }
+
+    /// After a real Space switch macOS often leaves the previous app active, with no window on the new
+    /// Space: the tile's focused window is focused unless macOS focused one there. One window at most,
+    /// on the display under the cursor. Not during a send or a drag (a carry: macOS focuses the window).
+    private func focusAfterSpaceSwitch(_ changes: [SpaceKey]) {
+        guard !isSending, !Self.isMouseDown else { return }
+        guard let key = changes.first(where: { $0.display == cursorDisplay() }) ?? changes.first else { return }
+        readFrontWindow(token: \.spaceFocusToken) { [self] front in
+            guard !isPaused, workspaces.activeSpace(on: key.display) == key.space, !isSending else { return }
+            let registry = tracker.registry
+            let record = front.flatMap { registry.windows[$0] }
+            let target = SpaceFocus.target(
+                tileFocused: workspaces.tile(key)?.focused, macFocused: front, macFocusedSpace: record?.space,
+                macFocusedOnAllSpaces: record?.decision == .float(.allSpaces), activeSpace: key.space)
+            guard let target else { return }
+            log("space focus: \(target.raw) \(label(of: target))")
+            focusWindow(target)
+        }
+    }
+
     /// The window's tile key when it is tiled on its display's active Space.
     private func activeKey(of wid: WindowID) -> SpaceKey? {
         guard let key = workspaces.space(of: wid), workspaces.activeSpace(on: key.display) == key.space else { return nil }
@@ -623,20 +737,20 @@ import IWMCore
     /// on the main actor; the Registry's focus when that read fails. Read live because the Registry
     /// drops focus events for windows it holds no element for (an open panel drawn by a separate
     /// service), and a focus event can arrive late.
-    private func readFrontWindow(then use: @escaping @MainActor (WindowID?) -> Void) {
+    private func readFrontWindow(token tokenKey: ReferenceWritableKeyPath<Controller, Int> = \.frontReadToken, then use: @escaping @MainActor (WindowID?) -> Void) {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return use(tracker.registry.focused) }
-        frontReadToken += 1
-        let token = frontReadToken
+        self[keyPath: tokenKey] += 1
+        let token = self[keyPath: tokenKey]
         queues.readFocusedWindow(pid: pid) { [weak self] wid in
-            guard let self, token == frontReadToken else { return }
-            frontReadToken += 1
+            guard let self, token == self[keyPath: tokenKey] else { return }
+            self[keyPath: tokenKey] += 1
             use(wid ?? tracker.registry.focused)
         }
         // A hung app holds its queue, and every hotkey with it: after the deadline the late result is dropped.
         Task {
             try? await Task.sleep(for: .seconds(Self.frontReadDeadline))
-            guard token == frontReadToken else { return }
-            frontReadToken += 1
+            guard token == self[keyPath: tokenKey] else { return }
+            self[keyPath: tokenKey] += 1
             log("front window read timed out (pid \(pid))")
             use(tracker.registry.focused)
         }
@@ -706,16 +820,25 @@ import IWMCore
         for display in displays { workspaces.setViewport(display.viewport, for: display.uuid) }
     }
 
-    /// Writes every active tile's difference from the cache; returns the number of ops.
+    /// Writes every tile's difference from the cache, inactive Spaces included; returns the number of ops.
     @discardableResult
     private func write() -> Int {
+        offSpaceWritten = offSpaceWritten.filter { workspaces.space(of: $0) != nil }
         var targets: [WindowID: Target] = [:]
-        for display in displays {
-            guard let layout = workspaces.layout(on: display.uuid) else { continue }
-            targets.merge(self.targets(of: layout)) { first, _ in first }
+        var offSpace: Set<WindowID> = []
+        for (key, layout) in workspaces.allLayouts {
+            let isActive = workspaces.activeSpace(on: key.display) == key.space
+            for (wid, target) in self.targets(of: layout) {
+                if isActive, offSpaceWritten.remove(wid) != nil { written[wid] = nil }
+                // Windows of inactive Spaces without an element are written when their Space becomes current.
+                if !isActive, tracker.element(of: wid) == nil { continue }
+                if !isActive { offSpace.insert(wid) }
+                targets[wid] = target
+            }
         }
         let ops = FramePlan.plan(targets: targets, written: written)
         for (wid, target) in targets where ops.contains(where: { $0.window == wid }) { written[wid] = target }
+        offSpaceWritten.formUnion(offSpace.intersection(ops.map(\.window)))
         submit(ops)
         updateBorders()
         return ops.count
@@ -731,7 +854,12 @@ import IWMCore
         borders.focused = activeWindow
         borders.apply(BorderPlan.colours(
             bordered: bordered, active: resizeMode.window ?? activeWindow, resizeMode: resizeMode.isOn, hidden: dragHidden,
-            theme: config.borders), width: config.borders.width)
+            theme: config.borders), width: config.borders.width, allSpaces: allSpacesWindows)
+    }
+
+    /// The windows assigned to All Desktops: their border panels join every Space.
+    private var allSpacesWindows: Set<WindowID> {
+        Set(tracker.registry.windows.values.filter { $0.decision == .float(.allSpaces) }.map(\.id))
     }
 
     /// The floating windows that get a border changed (one appeared, hid or was floated). Through
@@ -786,6 +914,7 @@ import IWMCore
     /// Groups the ops by app and queues them; a window without an element is skipped and left out of the cache.
     private func submit(_ ops: [WindowOp]) {
         var byPid: [Int32: [WriteJob]] = [:]
+        var submitted: [WindowID] = []
         for op in ops {
             guard let element = tracker.element(of: op.window), let pid = pids[op.window] ?? tracker.registry.windows[op.window]?.pid
             else {
@@ -793,11 +922,13 @@ import IWMCore
                 written[op.window] = nil
                 continue
             }
-            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op))
+            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op, isOffSpace: activeKey(of: op.window) == nil))
+            submitted.append(op.window)
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
-        settleWrittenDrags(ops.map(\.window))
-        if Self.isMouseDown { watchDrag(ops.map(\.window)) }
+        let onSpace = submitted.filter { activeKey(of: $0) != nil }
+        settleWrittenDrags(onSpace)
+        if Self.isMouseDown { watchDrag(onSpace) }
     }
 
     /// iWM's own write supersedes a drag: a dragged window written before its drop is read is
@@ -1049,6 +1180,9 @@ import IWMCore
             written[wid] = nil
             return log("write \(wid.raw) \(label(of: wid)): no read-back")
         }
+        // Off-Space windows may take frames an on-Space window would clamp: a job submitted while its Space
+        // was inactive is not judged; the window is written again on arrival.
+        guard !result.isOffSpace else { return }
         switch result.op {
         case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed)
         }

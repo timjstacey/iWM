@@ -22,6 +22,7 @@
 #   move-left    move-down    move-up    move-right
 #   resize-left  resize-down  resize-up  resize-right
 #   toggle-fullscreen   toggle-float   toggle-resize-mode   exit-resize-mode
+#   send-to-desktop-1 to send-to-desktop-9   (send the focused window to Desktop N)
 
 # Points between windows and at the edges of the visible frame, 0 to 64.
 gap = 10
@@ -46,6 +47,15 @@ resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
 "meh+f" = "toggle-fullscreen"
 "meh+t" = "toggle-float"
 "meh+r" = "toggle-resize-mode"
+"hyper+1" = "send-to-desktop-1"
+"hyper+2" = "send-to-desktop-2"
+"hyper+3" = "send-to-desktop-3"
+"hyper+4" = "send-to-desktop-4"
+"hyper+5" = "send-to-desktop-5"
+"hyper+6" = "send-to-desktop-6"
+"hyper+7" = "send-to-desktop-7"
+"hyper+8" = "send-to-desktop-8"
+"hyper+9" = "send-to-desktop-9"
 
 # Laid over [bindings] while resize mode is on.
 [resize-bindings]

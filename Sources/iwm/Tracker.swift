@@ -17,6 +17,9 @@ import IWMCore
     private var settle = Settle()
     private var windows: [WindowID: TrackedWindow] = [:]
     private var titleTasks: [WindowID: Task<Void, Never>] = [:]
+    /// The extra describe after a Space event that decides `isOnAllSpaces`, per window.
+    private var allSpacesTasks: [WindowID: Task<Void, Never>] = [:]
+    private static let allSpacesReadDelay = Duration.milliseconds(300)
     private var settleTask: Task<Void, Never>?
     private var displaysDisagree = false
     private var disagreeLogged = false
@@ -154,7 +157,7 @@ import IWMCore
         case .windowOrderedIn(let raw): feedIfKnown(WindowID(raw)) { .orderedIn($0) }
         case .windowOrderedOut(let raw): feedIfKnown(WindowID(raw)) { .orderedOut($0) }
         case .joinedSpace(let raw, let space): joined(WindowID(raw), space: space)
-        case .leftSpace(let raw, let space): feed(.leftSpace(WindowID(raw), space: space))
+        case .leftSpace(let raw, let space): left(WindowID(raw), space: space)
         case .transitionBegan(let id):
             feed(.transitionBegan(id))
             controller?.spaceTransitionChanged()
@@ -235,15 +238,31 @@ import IWMCore
         observer.watch(element, pid: pid)
     }
 
+    /// SkyLight puts the window on every non-full-screen Space of the display holding its first Space,
+    /// and that display has at least two. A transient two-Space read during a move does not qualify.
+    private func isOnAllSpaces(_ wid: WindowID) -> Bool {
+        guard let skyLight, let first = skyLight.spaces(of: wid.raw).first else { return false }
+        let spaces = skyLight.spaces(of: wid.raw)
+        // The live topology: the Registry's may still list a Desktop that was just removed.
+        guard let display = (skyLight.topology() ?? registry.displays).first(where: { $0.spaces.contains(first) })
+        else { return false }
+        let ordinary = display.spaces.filter { !display.fullScreen.contains($0) }
+        return ordinary.count >= 2 && Set(spaces).isSuperset(of: ordinary)
+    }
+
     /// An unreadable window is retried once; after that it stays undescribed until a later describe.
-    private func describe(_ wid: WindowID, isRetry: Bool = false) {
+    /// `allSpaces` is the value for `isOnAllSpaces`; nil reads it now. A read during a Space move is transient.
+    private func describe(_ wid: WindowID, isRetry: Bool = false, allSpaces: Bool? = nil) {
         guard let tracked = windows[wid] else { return }
         let layer = Self.windowServerInfo(wid)?.layer ?? 0
-        if let facts = AXWindow.facts(of: tracked.element, layer: layer) { return feed(.described(wid, facts)) }
+        if var facts = AXWindow.facts(of: tracked.element, layer: layer) {
+            facts.isOnAllSpaces = allSpaces ?? isOnAllSpaces(wid)
+            return feed(.described(wid, facts))
+        }
         guard isRetry else {
             Task {
                 try? await Task.sleep(for: Self.unreadableRetryDelay)
-                describe(wid, isRetry: true)
+                describe(wid, isRetry: true, allSpaces: allSpaces)
             }
             return
         }
@@ -261,7 +280,50 @@ import IWMCore
         forget(wid)
     }
 
+    /// Describes after a Space event without trusting its Space read, then decides `isOnAllSpaces` once the
+    /// move is over (see `settleAllSpaces`).
+    private func describeAfterSpaceEvent(_ wid: WindowID) {
+        describe(wid, allSpaces: currentAllSpaces(wid))
+        allSpacesTasks[wid]?.cancel()
+        allSpacesTasks[wid] = Task {
+            await settleAllSpaces(wid)
+            if !Task.isCancelled { allSpacesTasks[wid] = nil }
+        }
+    }
+
+    private func currentAllSpaces(_ wid: WindowID) -> Bool {
+        registry.windows[wid]?.facts?.isOnAllSpaces ?? false
+    }
+
+    /// After 300 ms: a window now on one Space that is not its record's Space joins that Space, then it is
+    /// described. A false read applies at once; a true one only when a second read 300 ms later agrees, and
+    /// never while the window is carried or a send is in flight (then the value is kept).
+    private func settleAllSpaces(_ wid: WindowID) async {
+        try? await Task.sleep(for: Self.allSpacesReadDelay)
+        guard !Task.isCancelled, windows[wid] != nil else { return }
+        rejoinIfOnOneSpace(wid)
+        guard isOnAllSpaces(wid) else { return describe(wid, allSpaces: false) }
+        guard canSetAllSpaces(wid) else { return describe(wid, allSpaces: currentAllSpaces(wid)) }
+        try? await Task.sleep(for: Self.allSpacesReadDelay)
+        guard !Task.isCancelled, windows[wid] != nil else { return }
+        let agrees = isOnAllSpaces(wid) && canSetAllSpaces(wid)
+        describe(wid, allSpaces: agrees ? true : (isOnAllSpaces(wid) ? currentAllSpaces(wid) : false))
+    }
+
+    private func canSetAllSpaces(_ wid: WindowID) -> Bool {
+        registry.windows[wid]?.isCarried != true && controller?.isSendInFlight != true
+    }
+
+    /// A window that is on exactly one Space, other than its record's, moves to it.
+    private func rejoinIfOnOneSpace(_ wid: WindowID) {
+        guard let spaces = skyLight?.spaces(of: wid.raw), spaces.count == 1, let space = spaces.first,
+            registry.windows[wid]?.space != space
+        else { return }
+        feed(.joinedSpace(wid, pid: nil, space: space))
+    }
+
     private func forget(_ wid: WindowID) {
+        allSpacesTasks.removeValue(forKey: wid)?.cancel()
         windows[wid] = nil
         missLogged.remove(wid)
         unreadLogged.remove(wid)
@@ -293,12 +355,19 @@ import IWMCore
 
     // MARK: Spaces
 
+    /// A window taken off All Desktops leaves Spaces first: it is described again so it can be admitted.
+    private func left(_ wid: WindowID, space: UInt64) {
+        feed(.leftSpace(wid, space: space))
+        guard registry.windows[wid]?.decision == .float(.allSpaces) else { return }
+        describeAfterSpaceEvent(wid)
+    }
+
     private func joined(_ wid: WindowID, space: UInt64) {
         if registry.windows[wid] != nil {
             feed(.joinedSpace(wid, pid: nil, space: space))
             // It may have entered or left full screen; a window without an element needs one.
             guard windows[wid] != nil else { return attach([wid], attempt: 0) }
-            return describe(wid)
+            return describeAfterSpaceEvent(wid)
         }
         guard let info = Self.windowServerInfo(wid), info.layer == 0, registry.apps[info.pid] != nil else { return }
         feed(.joinedSpace(wid, pid: info.pid, space: space))

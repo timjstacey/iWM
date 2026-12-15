@@ -144,10 +144,10 @@ public struct Registry: Equatable, Sendable {
         windows[window]?.isOrderedOut = false
     }
 
-    /// A 1326 for the window's own Space marks a carry, or a hidden tab when the window was ordered
+    /// A window on All Desktops is never carried. A 1326 for the window's own Space marks a carry, or a hidden tab when the window was ordered
     /// out first; any other is the old-after-new order of Mission Control.
     private mutating func leftSpace(_ window: WindowID, space: UInt64) {
-        guard let record = windows[window], record.space == space else { return }
+        guard let record = windows[window], record.space == space, record.decision != .float(.allSpaces) else { return }
         if record.isOrderedOut {
             windows[window]?.isTabHidden = true
             return
@@ -261,7 +261,8 @@ public struct Registry: Equatable, Sendable {
     private func floatsAsApp(_ record: WindowRecord) -> Bool {
         switch record.decision {
         case .manage?: return record.isUserFloated
-        case .float(.appException)?, .float(.noZoomButton)?, .float(.resizeRefused)?: return true
+        case .float(.appException)?, .float(.noZoomButton)?, .float(.resizeRefused)?, .float(.allSpaces)?:
+            return true
         default: return false
         }
     }
@@ -270,7 +271,14 @@ public struct Registry: Equatable, Sendable {
         guard !facts.isFullScreen, !record.isMinimised, !record.isOrderedOut, !record.isTabHidden,
             !record.isCarried, apps[record.pid]?.isHidden != true, let space = record.space
         else { return false }
+        if record.decision == .float(.allSpaces) { return isDisplayShowingWindows(holding: space) }
         return displays.contains { $0.current == space && !$0.fullScreen.contains(space) && $0.spaces.contains(space) }
+    }
+
+    /// The display holding `space` has a current Space that is not full screen.
+    private func isDisplayShowingWindows(holding space: UInt64) -> Bool {
+        guard let display = displays.first(where: { $0.spaces.contains(space) }) else { return false }
+        return !display.fullScreen.contains(display.current)
     }
 
     // MARK: Intents
@@ -365,6 +373,7 @@ public struct Registry: Equatable, Sendable {
         case .subrole(let subrole): return "subrole \(subrole ?? "-")"
         case .noZoomButton: return "no zoom button"
         case .layer(let layer): return "layer \(layer)"
+        case .allSpaces: return "all Spaces"
         case .resizeRefused: return "resize refused"
         }
     }

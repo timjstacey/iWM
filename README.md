@@ -39,6 +39,7 @@ scripts/run.sh --width-check    # guided hand run of full screen, float and shor
 scripts/run.sh --border-check   # guided hand run of focus borders, resize mode and minimum heights on the laptop (phase 18)
 scripts/run.sh --mouse-check    # guided hand run of edge drags, drops and minimum widths, laptop plus a second display (phase 19)
 scripts/run.sh --float-border-check  # guided hand run of borders on floating windows on the laptop (phase 22)
+scripts/run.sh --space-check   # guided hand run of native Spaces, All Desktops windows and Hyper+1–9 on the laptop (phase 20)
 scripts/run.sh --config-check   # guided hand run of the config file and Reload config, on logs/config-check.toml (phase 21)
 ```
 

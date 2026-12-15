@@ -12,6 +12,8 @@ struct WindowElement: @unchecked Sendable {
 struct WriteJob: Sendable {
     let window: WindowElement
     let op: WindowOp
+    /// Its tile was not on an active Space when it was submitted; its result is not judged.
+    var isOffSpace = false
     /// Stamped by `FrameWriter.submit`; a delayed retry is dropped once a newer job for the window exists.
     var generation: UInt64 = 0
     /// Stamped by `FrameWriter.submit`; a job from an older epoch than the writer's is skipped.
@@ -37,6 +39,8 @@ struct WriteResult: Sendable {
     /// Cancelled before it ran, or from an older epoch than the writer's: its outcome says nothing
     /// about where the window is now.
     var isStale = false
+    /// The job's `isOffSpace`.
+    var isOffSpace = false
     /// The job's generation, from `FrameWriter.submit`.
     var generation: UInt64 = 0
     /// No newer job for the window had been submitted when the result came back; set on the main actor.
@@ -44,7 +48,9 @@ struct WriteResult: Sendable {
 
     /// A job skipped because its epoch is over.
     static func cancelled(_ job: WriteJob) -> WriteResult {
-        WriteResult(wid: job.op.window, op: job.op, landed: nil, isHit: false, error: nil, isStale: true, generation: job.generation)
+        WriteResult(
+            wid: job.op.window, op: job.op, landed: nil, isHit: false, error: nil, isStale: true, isOffSpace: job.isOffSpace,
+            generation: job.generation)
     }
 }
 
@@ -242,7 +248,9 @@ private final class Epoch: @unchecked Sendable {
                 landed = AXWindow.frame(element, timeout: timeout)
             }
             let isHit = landed.map { FramePlan.isHit(asked: rect, got: $0) } ?? false
-            return WriteResult(wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, generation: job.generation)
+            return WriteResult(
+                wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, isOffSpace: job.isOffSpace,
+                generation: job.generation)
         }
     }
 

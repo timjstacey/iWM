@@ -106,11 +106,13 @@ public enum Action: Hashable, Sendable {
     case toggleFloat
     case toggleResizeMode
     case exitResizeMode
+    /// Desktop 1 to 9.
+    case sendToDesktop(Int)
 
     /// Every action, for name lookup.
     private static let all: [Action] =
         [Direction.allCases.map(focus), Direction.allCases.map(move), Direction.allCases.map(resize),
-         [toggleFullScreen, toggleFloat, toggleResizeMode, exitResizeMode]].flatMap { $0 }
+         [toggleFullScreen, toggleFloat, toggleResizeMode, exitResizeMode], (1...9).map(sendToDesktop)].flatMap { $0 }
 
     /// The stable name used in config files, such as `focus-left` or `toggle-fullscreen`.
     public var name: String {
@@ -122,6 +124,7 @@ public enum Action: Hashable, Sendable {
         case .toggleFloat: return "toggle-float"
         case .toggleResizeMode: return "toggle-resize-mode"
         case .exitResizeMode: return "exit-resize-mode"
+        case .sendToDesktop(let number): return "send-to-desktop-\(number)"
         }
     }
 

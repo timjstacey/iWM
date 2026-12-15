@@ -63,12 +63,14 @@ public struct WindowFacts: Equatable, Sendable {
     public var isMinimised: Bool
     public var title: String?
     public var frame: CGRect?
+    /// SkyLight puts the window on more than one Space (assigned to All Desktops).
+    public var isOnAllSpaces: Bool
 
     /// The defaults describe a standard, manageable window.
     public init(
         role: String? = "AXWindow", subrole: String? = "AXStandardWindow", hasZoomButton: Bool = true,
         layer: Int = 0, isFullScreen: Bool = false, isMinimised: Bool = false, title: String? = nil,
-        frame: CGRect? = nil
+        frame: CGRect? = nil, isOnAllSpaces: Bool = false
     ) {
         self.role = role
         self.subrole = subrole
@@ -78,5 +80,6 @@ public struct WindowFacts: Equatable, Sendable {
         self.isMinimised = isMinimised
         self.title = title
         self.frame = frame
+        self.isOnAllSpaces = isOnAllSpaces
     }
 }

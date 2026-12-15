@@ -286,9 +286,20 @@ public struct Workspaces: Equatable, Sendable {
     public var displays: [String] { viewports.keys.sorted() }
 
     public func layout(on display: String) -> Layout? {
-        guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return nil }
+        guard let space = active[display] else { return nil }
+        return layout(of: SpaceKey(display: display, space: space))
+    }
+
+    /// The layout of any tile, active or not. Nil without a tile or a viewport for its display.
+    public func layout(of key: SpaceKey) -> Layout? {
+        guard let tile = tiles[key], let viewport = viewports[key.display] else { return nil }
         return Solver.solve(tile, in: viewport, orientation: viewport.orientation, minimumWidths: minimumWidths,
                             minimumHeights: minimumHeights)
+    }
+
+    /// The layout of every tile whose display has a viewport.
+    public var allLayouts: [SpaceKey: Layout] {
+        Dictionary(uniqueKeysWithValues: tiles.keys.compactMap { key in layout(of: key).map { (key, $0) } })
     }
 
     /// 5% of the viewport as a ratio step and a weight step for `tile`. Nil if the gaps leave

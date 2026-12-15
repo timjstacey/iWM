@@ -32,6 +32,13 @@ enum AXWindow {
         return CGRect(origin: position, size: size)
     }
 
+    /// The frame of the window's close button; nil when it has none (hidden decorations) or it cannot be read.
+    static func closeButtonFrame(_ element: AXUIElement) -> CGRect? {
+        guard let value = copy(element, kAXCloseButtonAttribute), CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return frame(value as! AXUIElement)
+    }
+
     static func title(_ element: AXUIElement) -> String? {
         copy(element, kAXTitleAttribute) as? String
     }

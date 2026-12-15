@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Launch build/iWM.app through LaunchServices (so TCC checks iWM's own grant) and log to logs/.
-# Usage: scripts/run.sh [--hotkey-check | --state-check | --tile-check | --display-check | --width-check | --border-check | --mouse-check | --float-border-check | --config-check | --print-trust]
+# Usage: scripts/run.sh [--hotkey-check | --state-check | --tile-check | --display-check | --width-check | --border-check | --mouse-check | --float-border-check | --space-check | --config-check | --print-trust]
 set -euo pipefail
 cd "${0:A:h}/.."
 

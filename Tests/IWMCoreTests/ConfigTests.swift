@@ -143,7 +143,7 @@ private let actionNames: [(Action, String)] = [
 
 @Suite struct DefaultConfigTests {
     @Test func theMainTableIsFocusMoveFullScreenFloatAndResizeMode() {
-        let expected: Set<Binding> = [
+        var expected: Set<Binding> = [
             Binding(chord(KeyCode.h), .focus(.left)), Binding(chord(KeyCode.j), .focus(.down)),
             Binding(chord(KeyCode.k), .focus(.up)), Binding(chord(KeyCode.l), .focus(.right)),
             Binding(chord(KeyCode.h, hyper), .move(.left)), Binding(chord(KeyCode.j, hyper), .move(.down)),
@@ -151,8 +151,11 @@ private let actionNames: [(Action, String)] = [
             Binding(chord(KeyCode.f), .toggleFullScreen), Binding(chord(KeyCode.t), .toggleFloat),
             Binding(chord(KeyCode.r), .toggleResizeMode),
         ]
+        for (index, digit) in KeyCode.digits.enumerated() {
+            expected.insert(Binding(chord(digit, hyper), .sendToDesktop(index + 1)))
+        }
         #expect(Set(Config.default.bindings) == expected)
-        #expect(Config.default.bindings.count == 11)
+        #expect(Config.default.bindings.count == 20)
     }
 
     @Test func theResizeTableIsResizeKeysModeToggleAndEscape() {
@@ -187,7 +190,7 @@ private let actionNames: [(Action, String)] = [
 @Suite struct ActiveBindingsTests {
     @Test func outsideResizeModeItIsTheMainTable() {
         let active = Config.default.activeBindings(resizeMode: false)
-        #expect(active.count == 11)
+        #expect(active.count == 20)
         #expect(active[chord(KeyCode.h)] == .focus(.left))
         #expect(active[chord(KeyCode.escape, [])] == nil)
     }

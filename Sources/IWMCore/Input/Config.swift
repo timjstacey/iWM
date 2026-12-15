@@ -80,7 +80,7 @@ public struct Config: Equatable, Sendable {
             Binding(chord(KeyCode.k, .hyper), .move(.up)), Binding(chord(KeyCode.l, .hyper), .move(.right)),
             Binding(chord(KeyCode.f), .toggleFullScreen), Binding(chord(KeyCode.t), .toggleFloat),
             Binding(chord(KeyCode.r), .toggleResizeMode),
-        ],
+        ] + (1...9).map { Binding(chord(KeyCode.digits[$0 - 1], .hyper), .sendToDesktop($0)) },
         resizeBindings: [
             Binding(chord(KeyCode.h), .resize(.left)), Binding(chord(KeyCode.j), .resize(.down)),
             Binding(chord(KeyCode.k), .resize(.up)), Binding(chord(KeyCode.l), .resize(.right)),

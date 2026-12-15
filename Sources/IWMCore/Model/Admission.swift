@@ -10,6 +10,8 @@ public struct Admission: Equatable, Sendable {
         case appException
         /// Role is not AXWindow (sheets, unknown).
         case notAWindow(role: String?)
+        /// The window is assigned to All Desktops.
+        case allSpaces
         /// Subrole is not AXStandardWindow (floating, dialogs, nil).
         case subrole(String?)
         case noZoomButton
@@ -33,6 +35,7 @@ public struct Admission: Equatable, Sendable {
     public func decide(_ facts: WindowFacts, bundleID: String?) -> Decision {
         if let bundleID, floatingApps.contains(bundleID) { return .float(.appException) }
         if facts.role != "AXWindow" { return .float(.notAWindow(role: facts.role)) }
+        if facts.isOnAllSpaces { return .float(.allSpaces) }
         if facts.subrole != "AXStandardWindow" { return .float(.subrole(facts.subrole)) }
         if !facts.hasZoomButton { return .float(.noZoomButton) }
         if facts.layer != 0 { return .float(.layer(facts.layer)) }

@@ -40,7 +40,8 @@ import IWMCore
     /// Makes the panels match the plan: new windows get a panel, changed colours are recoloured, and
     /// windows no longer in the map lose theirs. A changed `width` removes every panel first: they are
     /// created again at the windows' real frames.
-    func apply(_ colours: [WindowID: Colour], width: CGFloat) {
+    /// The panels of `allSpaces` windows (assigned to All Desktops) join every Space.
+    func apply(_ colours: [WindowID: Colour], width: CGFloat, allSpaces: Set<WindowID> = []) {
         if width != self.width {
             removeAll()
             self.width = width
@@ -48,7 +49,8 @@ import IWMCore
         for wid in borders.keys.sorted() where colours[wid] == nil { remove(wid) }
         unplaceable.formIntersection(colours.keys)
         for (wid, colour) in colours.sorted(by: { $0.key < $1.key }) {
-            guard var border = borders[wid] else { create(wid, colour); continue }
+            guard var border = borders[wid] else { create(wid, colour, joinsAllSpaces: allSpaces.contains(wid)); continue }
+            border.panel.setJoinsAllSpaces(allSpaces.contains(wid))
             guard border.colour != colour else { continue }
             border.panel.setColour(colour)
             border.colour = colour
@@ -96,13 +98,14 @@ import IWMCore
         unplaceable.removeAll()
     }
 
-    private func create(_ wid: WindowID, _ colour: Colour) {
+    private func create(_ wid: WindowID, _ colour: Colour, joinsAllSpaces: Bool) {
         guard let frame = frame(of: wid) else {
             if unplaceable.insert(wid).inserted { log("border \(wid.raw): no bounds, not drawn") }
             return
         }
         let radius = skyLight?.cornerRadius(of: wid.raw) ?? Self.fallbackRadius
         let panel = BorderPanel(radius: radius, colour: colour, width: width)
+        panel.setJoinsAllSpaces(joinsAllSpaces)
         panel.place(around: frame)
         panel.orderAbove(wid)
         keepBelowFocused()

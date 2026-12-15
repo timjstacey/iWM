@@ -45,6 +45,12 @@ import IWMCore
         withoutAnimation { ring.borderColor = Self.cgColour(colour) }
     }
 
+    /// A panel of a window on All Desktops is on every Space, so it follows Space switches.
+    func setJoinsAllSpaces(_ joins: Bool) {
+        let behaviour: NSWindow.CollectionBehavior = joins ? [.ignoresCycle, .transient, .canJoinAllSpaces] : [.ignoresCycle, .transient]
+        if collectionBehavior != behaviour { collectionBehavior = behaviour }
+    }
+
     /// Directly above the window, so a raised window never covers its own border.
     func orderAbove(_ wid: WindowID) {
         order(.above, relativeTo: Int(wid.raw))
