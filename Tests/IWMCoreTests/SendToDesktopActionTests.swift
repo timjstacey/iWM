@@ -34,7 +34,7 @@ private func hyperDigit(_ n: Int) -> KeyChord { KeyChord(KeyCode.digits[n - 1], 
     func theExampleConfigListsEachSendBinding(n: Int) throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let text = try String(contentsOf: root.appendingPathComponent("docs/config.example.toml"), encoding: .utf8)
+        let text = try String(contentsOf: root.appendingPathComponent("config.example.toml"), encoding: .utf8)
         #expect(text.contains("send-to-desktop-\(n)"))
     }
 }

@@ -1,7 +1,6 @@
 .DS_Store
 .build/
 *.app
-research/**/.build/
 # Ghidra projects
 *.gpr
 *.rep/
@@ -9,3 +8,7 @@ research/**/.build/
 *.lock~
 /build/
 /logs/
+
+# Local-only: plans, research notes and spikes
+/docs/
+/research/

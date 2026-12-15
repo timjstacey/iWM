@@ -5,7 +5,7 @@ import IWMCore
 private func exampleText() throws -> String {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return try String(contentsOf: root.appendingPathComponent("docs/config.example.toml"), encoding: .utf8)
+    return try String(contentsOf: root.appendingPathComponent("config.example.toml"), encoding: .utf8)
 }
 
 private func exampleDocument() throws -> TOMLDocument {

@@ -4,10 +4,6 @@ A small macOS window manager that tiles in a master and stack layout: each nativ
 display holds one master window and a stack of the others, and keyboard shortcuts move focus and
 swap or move windows. It runs with SIP on and needs only the Accessibility permission.
 
-Status: phase 22 (floating borders): floating app windows (System Settings, fixed-size windows, Meh+T) get a focus border too, dialogs and panels do not; on top of phase 21 (config file): `~/.config/iwm/config` sets bindings, border colours and width, and the gap, with Reload config in the menu; on top of phase 19 (mouse): edge-drag resize on mouse-up, snap-back on the same
-display, drops onto another display join its stack, too-wide windows float; on top of phase 18 (focus
-borders, Meh+R resize mode, learned minimum heights) and the phase-17 MVP (master and stack on every display and Space, Meh+F full screen, Meh+T float). Plan and progress: `docs/plans/2026-12-14-master-stack.md`.
-
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
 - Karabiner-Elements mapping Caps Lock to Meh (Ctrl+Option+Shift); Caps Lock+Cmd then gives
@@ -49,7 +45,7 @@ Security ▸ Accessibility. The grant survives rebuilds. Quit from the menu-bar 
 
 ## Config
 iWM reads `~/.config/iwm/config` (TOML) at launch and on "Reload config" in the menu. Copy
-`docs/config.example.toml` there and edit it: it lists every key with its default, the chord and action
+`config.example.toml` there and edit it: it lists every key with its default, the chord and action
 names, and the value ranges. `--config <path>` reads another file.
 
 ## Test

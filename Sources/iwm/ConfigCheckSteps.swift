@@ -16,7 +16,7 @@ extension StateCheck {
             spoken: "In a terminal in the iWM folder, run the command on the panel to copy the example config. Then "
                 + "choose Reload config in the iWM menu. Nothing on screen changes, and the menu's first item now shows "
                 + "the file path. Press Hyper N.",
-            panel: "In the iWM repo run `cp docs/config.example.toml logs/config-check.toml`, then menu > Reload config. "
+            panel: "In the iWM repo run `cp config.example.toml logs/config-check.toml`, then menu > Reload config. "
                 + "HUD: `Config reloaded`. Nothing on screen changes; the menu's first item shows the path. Hyper+N."),
         CheckStep(
             spoken: "Edit the file. In the bindings table, change meh plus h for focus left to meh plus y. In the borders "
