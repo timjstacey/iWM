@@ -3,14 +3,22 @@
 # Usage: scripts/run.sh [--hotkey-check | --state-check | --tile-check | --display-check | --width-check | --border-check | --mouse-check | --float-border-check | --space-check | --config-check | --print-trust]
 set -euo pipefail
 cd "${0:A:h}/.."
+source scripts/lib/iwm-proc.zsh
 
 if [[ ! -d build/iWM.app ]]; then
     echo "error: build/iWM.app is missing; run scripts/make-app.sh first." >&2
     exit 1
 fi
-if pgrep -x iwm >/dev/null; then
-    echo "error: iWM is already running; quit it first." >&2
+relaunch_installed=
+iwm_lookup
+if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
+    echo "error: iWM is already running from $iwm_path; quit it first." >&2
     exit 1
+fi
+if [[ -n $iwm_pid ]]; then
+    echo "Quitting the installed iWM (pid $iwm_pid); it restarts when this run ends."
+    iwm_quit $iwm_pid || exit 1
+    relaunch_installed=1
 fi
 
 mkdir -p logs
@@ -30,7 +38,7 @@ log="$PWD/logs/iwm-$(date +%Y%m%d-%H%M%S).log"
 caffeinate -dimu -t 86400 &
 caffeinate_pid=$!
 tail_pid=
-trap 'kill $caffeinate_pid ${tail_pid:+$tail_pid} 2>/dev/null || true' EXIT
+trap 'kill $caffeinate_pid ${tail_pid:+$tail_pid} 2>/dev/null || true; [[ -z $relaunch_installed ]] || open $installed_app || true' EXIT
 
 tail -q -n +1 -F $log $log.err &
 tail_pid=$!
