@@ -17,6 +17,7 @@ import IWMCore
     private let fallbackFrame: (WindowID) -> CGRect?
     private var borders: [WindowID: Border] = [:]
     private var isReorderScheduled = false
+    private var isTrailingReorderScheduled = false
     private var unplaceable: Set<WindowID> = []
     /// The window macOS has focused. No border is left over it: a window with a child of its own above
     /// it (VS Code's Open panel, drawn by a separate service) takes our panel above the whole group.
@@ -25,6 +26,8 @@ import IWMCore
     }
 
     private static let fallbackRadius: CGFloat = 10
+    /// Well past the 1–4 ms measured between a click's 808 and its raise landing.
+    private static let trailingReorder: DispatchTimeInterval = .milliseconds(50)
 
     init(skyLight: SkyLight?, width: CGFloat, fallbackFrame: @escaping (WindowID) -> CGRect?) {
         self.skyLight = skyLight
@@ -65,13 +68,25 @@ import IWMCore
     }
 
     /// A window's order changed (SkyLight 808). Ordering our own panels raises 808 too, so those
-    /// are ignored; the rest coalesce into one `reorderAll` per main-queue turn.
+    /// are ignored; the rest coalesce into one `reorderAll` per main-queue turn, and one more after
+    /// `trailingReorder`: on a click raise, 808 arrives a few ms before the window reaches the front,
+    /// so the first pass can land under the raise (issue 12).
     func windowReordered(_ wid: WindowID) {
-        guard !borders.isEmpty, !isOwnPanel(wid), !isReorderScheduled else { return }
-        isReorderScheduled = true
-        DispatchQueue.main.async {
+        guard !borders.isEmpty, !isOwnPanel(wid) else { return }
+        if !isReorderScheduled {
+            isReorderScheduled = true
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.isReorderScheduled = false
+                    self.reorderAll()
+                }
+            }
+        }
+        guard !isTrailingReorderScheduled else { return }
+        isTrailingReorderScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.trailingReorder) {
             MainActor.assumeIsolated {
-                self.isReorderScheduled = false
+                self.isTrailingReorderScheduled = false
                 self.reorderAll()
             }
         }
@@ -83,9 +98,11 @@ import IWMCore
         keepBelowFocused()
     }
 
-    /// Every other window's border that overlaps the focused window goes just below it.
+    /// The focused window's own border goes directly above it, then every other window's border
+    /// that overlaps it goes just below it.
     private func keepBelowFocused() {
         guard let focused, let target = frame(of: focused) else { return }
+        if let own = borders[focused], own.panel.isVisible { own.panel.orderAbove(focused) }
         for (wid, border) in borders where wid != focused && border.panel.isVisible {
             guard let frame = frame(of: wid), frame.insetBy(dx: -width, dy: -width).intersects(target)
             else { continue }
