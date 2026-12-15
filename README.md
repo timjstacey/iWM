@@ -66,9 +66,9 @@ If `/Applications/iWM.app` is running, `run.sh` quits it and starts it again whe
 refuses to start while another dev copy runs.
 
 ## Config
-iWM reads `~/.config/iwm/config` (a TOML file named `config`, with no extension) at launch and on "Reload config" in the menu. Copy
-`config.example.toml` there and edit it: it lists every key with its default, the chord and action
-names, and the value ranges. `--config <path>` reads another file.
+iWM reads `~/.config/iwm/config` (a TOML file named `config`, with no extension) at launch and on
+"Reload config" in the menu. Copy `config.example.toml` there and edit it: it lists every key with
+its default, the chord and action names, and the value ranges. `--config <path>` reads another file.
 
 Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
