@@ -50,6 +50,18 @@ Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+O
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
 Caps Lock to Meh, and Caps Lock+Cmd to Hyper, is an optional convenience.
 
+## macOS Space shortcuts (required for send-to-desktop)
+iWM leaves Space switching to macOS and sends a window to Desktop N by holding its title bar and
+pressing `mod1`+N. Set these up once, with your `mod1` (Meh by default):
+
+1. Create the Desktops you want in Mission Control (up to 9 per display).
+2. System Settings ▸ Keyboard ▸ Keyboard Shortcuts ▸ Mission Control: set "Switch to Desktop 1"
+   to "Switch to Desktop 9" to `mod1`+1 … `mod1`+9. macOS only lists a Desktop once it exists.
+3. Optionally set "Move left a space" and "Move right a space" to `mod1`+← and `mod1`+→.
+
+iWM never binds `mod1`+1–9 or `mod1`+←/→, so these shortcuts stay with macOS. Without them,
+send-to-desktop does nothing. After changing `mod1`, change the shortcuts to match.
+
 ## Test
 ```sh
 swift test

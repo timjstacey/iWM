@@ -685,7 +685,7 @@ import IWMCore
         }
         let description = "\(wid.raw) \(label(of: wid))"
         Task {
-            let isCarried = await SpaceSend.send(number, grabPoint: grabPoint) { [weak self] in
+            let isCarried = await SpaceSend.send(number, modifiers: config.mod1, grabPoint: grabPoint) { [weak self] in
                 self?.tracker.registry.windows[wid]?.isCarried == true
             }
             isSending = false
