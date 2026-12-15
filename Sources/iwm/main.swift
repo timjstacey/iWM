@@ -15,9 +15,11 @@ if arguments.contains("--print-trust") {
 signal(SIGTERM, SIG_IGN)
 let signalQueue = DispatchQueue(label: "iwm.sigterm")
 let terminateSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: signalQueue)
-terminateSource.setEventHandler {
+// @Sendable: without it the closure inherits top-level main-actor isolation and Swift 6 traps
+// when it runs on signalQueue.
+terminateSource.setEventHandler { @Sendable in
     log("SIGTERM: quitting")
-    DispatchQueue.main.async { NSApp.terminate(nil) }
+    DispatchQueue.main.async { MainActor.assumeIsolated { NSApp.terminate(nil) } }
     signalQueue.asyncAfter(deadline: .now() + 5) { exit(0) }
 }
 terminateSource.resume()
