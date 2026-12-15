@@ -8,7 +8,7 @@ source scripts/lib/iwm-proc.zsh
 
 refuse_if_dev_copy() {
     iwm_lookup
-    if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
+    if [[ -n $other_pid ]]; then
         iwm_refusal >&2
         exit 1
     fi
@@ -19,9 +19,9 @@ refuse_if_dev_copy
 scripts/make-app.sh
 
 refuse_if_dev_copy
-if [[ -n $iwm_pid ]]; then
-    echo "Quitting the installed iWM (pid $iwm_pid)"
-    iwm_quit $iwm_pid || exit 1
+if [[ -n $installed_pid ]]; then
+    echo "Quitting the installed iWM (pid $installed_pid)"
+    iwm_quit $installed_pid || exit 1
 fi
 
 rm -rf $installed_app.new

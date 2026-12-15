@@ -1,38 +1,37 @@
-# Shared by install.sh and run.sh: find the running iWM by bundle id and quit it.
+# Shared by install.sh and run.sh: find the running iWM copies and quit the installed one.
 # Source it; it defines functions only.
 
 installed_app=/Applications/iWM.app
 
-# lsappinfo prints `pid = N` and `bundle path="..."`, or [ NULL ] when no copy runs.
-# Sets iwm_pid and iwm_path to the running iWM, or both empty when none runs. An iwm process without
-# a bundle (swift run) has no bundle id, so lsappinfo misses it: pgrep finds it, with iwm_path=unbundled.
+# Finds every running iwm process (pgrep -x iwm) and reads its executable with ps, so a bundled,
+# an installed and an unbundled (swift run) copy are all seen.
+# Sets installed_pid to the copy running from /Applications/iWM.app, and other_pid and other_path to
+# the first other copy (other_path is its bundle path, or "unbundled"). Empty means none.
 iwm_lookup() {
-    iwm_pid=
-    iwm_path=
-    _iwm_lookup_bundle
-    [[ -z $iwm_pid ]] || return 0
-    local bare
-    bare=$(pgrep -x iwm | head -n 1) || true
-    [[ -z $bare ]] || { iwm_pid=$bare; iwm_path=unbundled; }
+    installed_pid=
+    other_pid=
+    other_path=
+    local pid exe suffix=/Contents/MacOS/iwm
+    for pid in ${(f)"$(pgrep -x iwm || true)"}; do
+        exe=$(ps -o comm= -p $pid 2>/dev/null) || continue
+        if [[ $exe == $installed_app$suffix ]]; then
+            installed_pid=$pid
+            continue
+        fi
+        [[ -z $other_pid ]] || continue
+        other_pid=$pid
+        other_path=unbundled
+        [[ $exe == *$suffix ]] && other_path=${exe%$suffix}
+    done
 }
 
-# The refusal message for any running copy that is not the installed one.
+# The refusal message for a running copy that is not the installed one.
 iwm_refusal() {
-    if [[ $iwm_path == unbundled ]]; then
-        echo "error: an iwm process (pid $iwm_pid) without a bundle is running; quit it first."
+    if [[ $other_path == unbundled ]]; then
+        echo "error: an iwm process (pid $other_pid) without a bundle is running; quit it first."
         return 0
     fi
-    echo "error: a dev iWM is running from $iwm_path; quit it first."
-}
-
-_iwm_lookup_bundle() {
-    local pid_out path_out
-    pid_out=$(lsappinfo info -only pid -app dev.iwm.app 2>/dev/null) || return 0
-    path_out=$(lsappinfo info -only bundlepath -app dev.iwm.app 2>/dev/null) || return 0
-    [[ $pid_out =~ 'pid"? *= *([0-9]+)' ]] || return 0
-    iwm_pid=$match[1]
-    [[ $path_out =~ 'bundle ?path"? *= *"([^"]+)"' ]] || { iwm_pid=; return 0; }
-    iwm_path=$match[1]
+    echo "error: a dev iWM is running from $other_path; quit it first."
 }
 
 # Sends TERM to the given pid only, then waits up to 10 s for it to exit. Never kill -9.

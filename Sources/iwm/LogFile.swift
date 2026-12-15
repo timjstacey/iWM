@@ -60,7 +60,9 @@ import IWMCore
     }
 
     private static func today() -> LogDay {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
         return LogDay(year: parts.year ?? 1970, month: parts.month ?? 1, day: parts.day ?? 1)
     }
 

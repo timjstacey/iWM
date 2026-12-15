@@ -17,8 +17,8 @@ cleanup() {
     kill ${caffeinate_pid:+$caffeinate_pid} ${tail_pid:+$tail_pid} 2>/dev/null || true
     [[ -n $relaunch_installed ]] || return 0
     iwm_lookup
-    [[ $iwm_path != $installed_app ]] || return 0
-    if [[ -n $iwm_pid ]]; then
+    [[ -z $installed_pid ]] || return 0
+    if [[ -n $other_pid ]]; then
         echo "installed iWM not restarted: a dev copy is still running"
         return 0
     fi
@@ -27,14 +27,14 @@ cleanup() {
 trap cleanup EXIT
 
 iwm_lookup
-if [[ -n $iwm_pid && $iwm_path != $installed_app ]]; then
+if [[ -n $other_pid ]]; then
     iwm_refusal >&2
     exit 1
 fi
-if [[ -n $iwm_pid ]]; then
-    echo "Quitting the installed iWM (pid $iwm_pid); it restarts when this run ends."
+if [[ -n $installed_pid ]]; then
+    echo "Quitting the installed iWM (pid $installed_pid); it restarts when this run ends."
     relaunch_installed=1
-    iwm_quit $iwm_pid || exit 1
+    iwm_quit $installed_pid || exit 1
 fi
 
 mkdir -p logs
