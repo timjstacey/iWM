@@ -102,11 +102,39 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         #expect(r.windows[10] == nil)
     }
 
-    @Test func aLateAppearedAfterGoneIsIgnored() {
+    /// Issue 11: an app (Bitwarden) closes its window and later reopens it with the same id.
+    @Test func appearedAfterGoneCreatesTheRecordAgain() {
         var r = registry()
         addWindow(&r, 10)
         _ = r.apply(.gone(10))
         #expect(r.apply(.appeared(10, pid: 100, space: 1)) == [])
+        #expect(r.windows[10]?.pid == 100)
+        #expect(r.windows[10]?.facts == nil)
+        #expect(r.apply(.described(10, WindowFacts())) == [.insert(10, into: SpaceKey(display: laptopUUID, space: 1))])
+    }
+
+    @Test func aWindowThatCameBackTakesItsEventsAgain() {
+        var r = registry()
+        addWindow(&r, 10)
+        applyAll(&r, [.gone(10), .appeared(10, pid: 100, space: 1), .described(10, WindowFacts())])
+        _ = r.apply(.minimised(10))
+        #expect(r.windows[10]?.isMinimised == true)
+    }
+
+    @Test func aWindowThatCameBackIsTombstonedAgainWhenGone() {
+        var r = registry()
+        addWindow(&r, 10)
+        applyAll(&r, [.gone(10), .appeared(10, pid: 100, space: 1), .described(10, WindowFacts())])
+        #expect(r.apply(.gone(10)) == [.remove(10)])
+        #expect(r.apply(.joinedSpace(10, pid: 100, space: 1)) == [])
+        #expect(r.windows[10] == nil)
+    }
+
+    @Test func otherEventsAfterGoneStillDoNotBringTheWindowBack() {
+        var r = registry()
+        addWindow(&r, 10)
+        _ = r.apply(.gone(10))
+        applyAll(&r, [.described(10, WindowFacts()), .orderedIn(10), .restored(10)])
         #expect(r.windows[10] == nil)
     }
 
@@ -117,9 +145,9 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         #expect(r.apply(.gone(10)) == [])
     }
 
-    @Test func goneForAnUnknownWindowThenAppearedIsIgnored() {
+    @Test func goneForAnUnknownWindowBlocksALateJoinedSpace() {
         var r = registry()
-        applyAll(&r, [.gone(10), .appeared(10, pid: 100, space: 1), .joinedSpace(10, pid: 100, space: 1)])
+        applyAll(&r, [.gone(10), .joinedSpace(10, pid: 100, space: 1)])
         #expect(r.windows[10] == nil)
     }
 
