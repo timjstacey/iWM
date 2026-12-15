@@ -23,10 +23,15 @@ private func pairs(_ bindings: [Binding]) -> [String] {
     bindings.map { "\($0.chord.name)=\($0.action.name)" }.sorted()
 }
 
+/// The example's chords with mod1/mod2 written as the meh/hyper it sets them to, so they compare
+/// with `KeyChord.name`.
 private func pairs(_ table: TOMLTable) -> [String] {
     table.entries.compactMap { entry in
         guard case .string(let action) = entry.value else { return nil }
-        return "\(entry.key)=\(action)"
+        let parts = entry.key.split(separator: "+").map { part in
+            part == "mod1" ? "meh" : part == "mod2" ? "hyper" : String(part)
+        }
+        return "\(parts.joined(separator: "+"))=\(action)"
     }.sorted()
 }
 
@@ -39,8 +44,24 @@ private func pairs(_ table: TOMLTable) -> [String] {
         #expect(config == Config.default)
     }
 
-    @Test func theExampleSetsTheGapAtTheRoot() throws {
-        #expect(try exampleDocument().root.map(\.key) == ["gap"])
+    @Test func theExampleSetsTheModsAndTheGapAtTheRoot() throws {
+        #expect(try exampleDocument().root.map(\.key).sorted() == ["gap", "mod1", "mod2"])
+    }
+
+    @Test func theExampleSetsTheModsToMehAndHyper() throws {
+        let values = try exampleDocument().root.filter { $0.key.hasPrefix("mod") }.map { "\($0.key)=\($0.value)" }
+        #expect(values == ["mod1=string(\"meh\")", "mod2=string(\"hyper\")"])
+    }
+
+    @Test(arguments: ["bindings", "resize-bindings"])
+    func theExampleWritesChordsWithModNamesNotMehOrHyper(name: String) throws {
+        let modifiers = try table(name).entries.map { $0.key.split(separator: "+").dropLast().joined(separator: "+") }
+        #expect(!modifiers.contains { $0.contains("meh") || $0.contains("hyper") })
+        #expect(modifiers.contains { $0.contains("mod1") })
+    }
+
+    @Test func theExampleMainTableUsesMod2() throws {
+        #expect(try table("bindings").entries.contains { $0.key.hasPrefix("mod2+") })
     }
 
     @Test func theExampleSetsEveryBordersKey() throws {
