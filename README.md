@@ -20,7 +20,11 @@ swap or move windows. It runs with SIP on and needs only the Accessibility permi
    ```
 4. Grant Accessibility: System Settings ▸ Privacy & Security ▸ Accessibility, enable iWM. The
    script prints `axTrusted=true` once the grant is in place. The grant survives updates.
-5. Config: copy `config.example.toml` to `~/.config/iwm/config` and edit it (see [Config](#config)).
+5. Config: copy the example to `~/.config/iwm/config`. The file name is `config`, with no `.toml`
+   extension. Then edit it (see [Config](#config)):
+   ```sh
+   mkdir -p ~/.config/iwm && cp config.example.toml ~/.config/iwm/config
+   ```
 6. Set up the macOS Space shortcuts (see [macOS Space shortcuts](#macos-space-shortcuts-required-for-send-to-desktop)).
 7. Optional: choose "Launch at Login" from the menu-bar icon. If the menu shows "approve in
    Settings", click it and allow iWM under Login Items.
@@ -62,7 +66,7 @@ If `/Applications/iWM.app` is running, `run.sh` quits it and starts it again whe
 refuses to start while another dev copy runs.
 
 ## Config
-iWM reads `~/.config/iwm/config` (TOML) at launch and on "Reload config" in the menu. Copy
+iWM reads `~/.config/iwm/config` (a TOML file named `config`, with no extension) at launch and on "Reload config" in the menu. Copy
 `config.example.toml` there and edit it: it lists every key with its default, the chord and action
 names, and the value ranges. `--config <path>` reads another file.
 
