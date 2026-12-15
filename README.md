@@ -7,22 +7,44 @@ swap or move windows. It runs with SIP on and needs only the Accessibility permi
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
 
-## Signing identity (once per Mac)
-macOS ties the Accessibility grant to the app's signing identity, so iWM is signed with a stable
-self-signed identity called "iWM Dev":
-
-```sh
-scripts/make-dev-cert.sh    # creates "iWM Dev" in the login keychain; asks for your password
-```
-
-## Build
-```sh
-swift build                 # debug build
-scripts/make-app.sh         # release build → build/iWM.app, signed with "iWM Dev"
-```
+## Install
+1. Install Xcode (Swift 6.2+).
+2. Create the signing identity once per Mac. macOS ties the Accessibility grant to the app's
+   signing identity, so iWM is signed with a stable self-signed one called "iWM Dev":
+   ```sh
+   scripts/make-dev-cert.sh    # creates "iWM Dev" in the login keychain; asks for your password
+   ```
+3. Build, install to `/Applications/iWM.app` and start it:
+   ```sh
+   scripts/install.sh
+   ```
+4. Grant Accessibility: System Settings ▸ Privacy & Security ▸ Accessibility, enable iWM. The
+   script prints `axTrusted=true` once the grant is in place. The grant survives updates.
+5. Config: copy the example to `~/.config/iwm/config`. The file name is `config`, with no `.toml`
+   extension. Then edit it (see [Config](#config)):
+   ```sh
+   mkdir -p ~/.config/iwm && cp config.example.toml ~/.config/iwm/config
+   ```
+6. Set up the macOS Space shortcuts (see [macOS Space shortcuts](#macos-space-shortcuts-required-for-send-to-desktop)).
+7. Optional: choose "Launch at Login" from the menu-bar icon. If the menu shows "approve in
+   Settings", click it and allow iWM under Login Items.
+8. Logs: when started from Finder, the login item or `open`, iWM writes `~/Library/Logs/iWM/iwm-<date>.log`
+   and keeps 7 days.
+9. Update: `git pull && scripts/install.sh`.
+10. Uninstall:
+    ```sh
+    # quit iWM, and turn off Launch at Login first
+    rm -rf /Applications/iWM.app ~/Library/Logs/iWM
+    tccutil reset Accessibility dev.iwm.app
+    security delete-identity -c "iWM Dev"    # optional: removes the signing identity
+    ```
 
 ## Run
+Dev runs build `build/iWM.app` with `scripts/make-app.sh` (a release build signed with "iWM Dev"),
+and `swift build` makes a debug build.
+
 ```sh
+scripts/make-app.sh             # build/iWM.app
 scripts/run.sh                  # launch build/iWM.app; logs to logs/iwm-<time>.log
 scripts/run.sh --print-trust    # print whether iWM has the Accessibility grant, then exit
 scripts/run.sh --hotkey-check   # guided check that iWM's hotkeys fire in each app
@@ -40,11 +62,13 @@ scripts/run.sh --config-check   # guided hand run of the config file and Reload 
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps
 the display awake while iWM runs. On first launch, allow iWM in System Settings ▸ Privacy &
 Security ▸ Accessibility. The grant survives rebuilds. Quit from the menu-bar icon.
+If `/Applications/iWM.app` is running, `run.sh` quits it and starts it again when the run ends. It
+refuses to start while another dev copy runs.
 
 ## Config
-iWM reads `~/.config/iwm/config` (TOML) at launch and on "Reload config" in the menu. Copy
-`config.example.toml` there and edit it: it lists every key with its default, the chord and action
-names, and the value ranges. `--config <path>` reads another file.
+iWM reads `~/.config/iwm/config` (a TOML file named `config`, with no extension) at launch and on
+"Reload config" in the menu. Copy `config.example.toml` there and edit it: it lists every key with
+its default, the chord and action names, and the value ranges. `--config <path>` reads another file.
 
 Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
