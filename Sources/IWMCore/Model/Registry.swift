@@ -81,6 +81,9 @@ public struct Registry: Equatable, Sendable {
 
     /// Updates the model and returns the intents that bring a `Workspaces` in line.
     public mutating func apply(_ event: WindowEvent) -> [LayoutIntent] {
+        // `.appeared` comes only from a live AX element, so it lifts the tombstone: an app can close a
+        // window and reopen it with the same id (issue 11). Late Space events stay ignored.
+        if case .appeared(let window, _, _) = event { tombstones.remove(window) }
         if let window = event.window, tombstones.contains(window) { return [] }
         let before = Snapshot(placements: placements(), displays: displays)
         update(for: event)
