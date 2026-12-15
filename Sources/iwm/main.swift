@@ -2,12 +2,22 @@ import AppKit
 import ApplicationServices
 
 setvbuf(stdout, nil, _IOLBF, 0)
+LogFile.startIfDetached()
 
 let arguments = CommandLine.arguments.dropFirst()
 if arguments.contains("--print-trust") {
     print("axTrusted=\(AXIsProcessTrusted())")
     exit(0)
 }
+
+// SIGTERM quits through NSApp.terminate, so applicationWillTerminate runs.
+signal(SIGTERM, SIG_IGN)
+let terminateSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+terminateSource.setEventHandler {
+    log("SIGTERM: quitting")
+    NSApp.terminate(nil)
+}
+terminateSource.resume()
 
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)

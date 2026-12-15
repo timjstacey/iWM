@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IWMCore
+import ServiceManagement
 
 /// Everything the guided check needs to know about one hotkey press.
 struct HotkeyPress {
@@ -35,6 +36,7 @@ struct HotkeyPress {
     private let settingsItem = NSMenuItem()
     private let pauseItem = NSMenuItem()
     private let lastHotkeyItem = NSMenuItem()
+    private let loginItem = NSMenuItem()
 
     init(hotkeyCheckEnabled: Bool, stateCheckEnabled: Bool, tileCheckEnabled: Bool, displayCheckEnabled: Bool, widthCheckEnabled: Bool, borderCheckEnabled: Bool, mouseCheckEnabled: Bool, floatBorderCheckEnabled: Bool, spaceCheckEnabled: Bool, configCheckEnabled: Bool, configPath: String) {
         self.hotkeyCheckEnabled = hotkeyCheckEnabled
@@ -102,6 +104,7 @@ struct HotkeyPress {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         refreshTrust()
+        updateLoginItem()
     }
 
     // MARK: Menu
@@ -167,6 +170,10 @@ struct HotkeyPress {
             menu.addItem(makeItem("Next check step", #selector(nextStateStep)))
             menu.addItem(makeItem("Mark mismatch", #selector(markStateMismatch)))
         }
+        loginItem.title = "Launch at Login"
+        loginItem.target = self
+        loginItem.action = #selector(toggleLoginItem)
+        menu.addItem(loginItem)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit iWM", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
@@ -233,6 +240,42 @@ struct HotkeyPress {
 
     @objc private func skipCheckStep() {
         hotkeyCheck?.skip()
+    }
+
+    // MARK: Launch at Login
+
+    private static let installedPath = "/Applications/iWM.app"
+
+    private func updateLoginItem() {
+        guard Bundle.main.bundlePath == Self.installedPath else {
+            loginItem.title = "Launch at Login (installed copy only)"
+            loginItem.isEnabled = false
+            loginItem.state = .off
+            return
+        }
+        let status = SMAppService.mainApp.status
+        loginItem.isEnabled = true
+        loginItem.state = status == .enabled ? .on : .off
+        loginItem.title = status == .requiresApproval ? "Launch at Login (approve in Settings)" : "Launch at Login"
+    }
+
+    /// Never registers on its own: only a click does.
+    @objc private func toggleLoginItem() {
+        let service = SMAppService.mainApp
+        let before = service.status
+        do {
+            if before == .enabled {
+                try service.unregister()
+            } else {
+                try service.register()
+            }
+        } catch {
+            log("loginItem: \(before == .enabled ? "unregister" : "register") failed: \(error)")
+        }
+        let after = service.status
+        log("loginItem: status \(after)")
+        updateLoginItem()
+        if before == .requiresApproval || after == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
     // MARK: Accessibility trust
