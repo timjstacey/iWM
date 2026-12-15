@@ -123,7 +123,7 @@ struct HotkeyPress {
         configItem.title = configTitle()
         configMoreItem.title = "… and \(errors.count - 1) more"
         configMoreItem.isHidden = errors.count < 2
-        let symbol = errors.isEmpty ? "rectangle.split.3x1" : "exclamationmark.triangle"
+        let symbol = errors.isEmpty ? "inset.filled.lefthalf.topright.bottomright.rectangle" : "exclamationmark.triangle"
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "iWM") else {
             statusItem?.button?.title = "iWM"
             return
