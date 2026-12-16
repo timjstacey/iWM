@@ -88,6 +88,7 @@ struct HotkeyPress {
 
         ConfigFile.load(path: configPath, into: &store)
         controller.apply(store.config)
+        tracker.setFloatingApps(store.config.floatingApps)
         setUpStatusItem()
         observeTrustChanges()
         hotkeys.onPress = { [weak self] binding in self?.handlePress(binding) }
@@ -224,6 +225,7 @@ struct HotkeyPress {
         controller.exitResizeMode(reason: "config reload")
         hotkeys.setBindings(store.config.activeBindings(resizeMode: false), mod1: store.config.mod1)
         controller.apply(store.config)
+        tracker.setFloatingApps(store.config.floatingApps)
     }
 
     @objc private func hideDump() {

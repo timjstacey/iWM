@@ -59,6 +59,11 @@ scripts/run.sh --space-check   # guided hand run of native Spaces, All Desktops 
 scripts/run.sh --config-check   # guided hand run of the config file and Reload config, on logs/config-check.toml (phase 21)
 ```
 
+To find an app's bundle ID, run `/Applications/iWM.app/Contents/MacOS/iwm --list-apps` (or
+`build/iWM.app/Contents/MacOS/iwm --list-apps`). It prints the ID and name of each running regular app,
+adds accessory and background apps with `--all`, and exits. It works while iWM runs and needs no
+Accessibility grant. `run.sh` is not for it: it quits a running iWM first.
+
 `run.sh` launches through LaunchServices (`open -W`), so macOS checks iWM's own grant, and keeps
 the display awake while iWM runs. On first launch, allow iWM in System Settings ▸ Privacy &
 Security ▸ Accessibility. The grant survives rebuilds. Quit from the menu-bar icon.
@@ -69,6 +74,10 @@ refuses to start while another dev copy runs.
 iWM reads `~/.config/iwm/config` (a TOML file named `config`, with no extension) at launch and on
 "Reload config" in the menu. Copy `config.example.toml` there and edit it: it lists every key with
 its default, the chord and action names, and the value ranges. `--config <path>` reads another file.
+
+`floating-apps` lists the bundle IDs of apps whose windows always float. It replaces the built-in
+list (System Settings and Calculator), and "Reload config" applies it to windows already open. Find
+an app's ID with `/Applications/iWM.app/Contents/MacOS/iwm --list-apps` (see Run).
 
 Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping

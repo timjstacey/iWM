@@ -3,13 +3,14 @@ import Foundation
 /// One problem in a config file, on its 1-based line (0 when the file could not be read).
 public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
     public enum ValueType: Equatable, Sendable {
-        case number, string, boolean, table
+        case number, string, boolean, table, array
     }
 
     public enum Kind: Equatable, Sendable {
         case unknownKey(String)
         case unknownTable(String)
         case wrongType(key: String, expected: ValueType)
+        case badBundleID(String)
         case unknownChord(String)
         case unknownAction(String)
         case reservedChord(KeyChord)
@@ -38,6 +39,7 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
         case .unknownKey(let name): return "unknown key \"\(name)\""
         case .unknownTable(let name): return "unknown table \"\(name)\""
         case .wrongType(let key, let expected): return "\"\(key)\" must be a \(expected.name)"
+        case .badBundleID(let value): return "\"\(value)\" is not a bundle ID like \"com.apple.TextEdit\""
         case .unknownChord(let name): return "unknown chord \"\(name)\""
         case .unknownAction(let name): return "unknown action \"\(name)\""
         case .reservedChord(let chord): return "\(chord) is reserved for switching Spaces"
@@ -72,6 +74,7 @@ extension ConfigError.ValueType {
         case .string: return "string"
         case .boolean: return "boolean"
         case .table: return "table"
+        case .array: return "array"
         }
     }
 }
@@ -84,6 +87,8 @@ extension TOMLError.Kind {
         case .expectedValue: return "expected a value after \"=\""
         case .invalidValue: return "value is not a string, number or true/false"
         case .unterminatedString: return "string is not closed"
+        case .unterminatedArray: return "array is not closed"
+        case .invalidArray: return "array elements must be quoted strings separated by commas"
         case .invalidEscape: return "invalid escape in string"
         case .trailingContent: return "unexpected text after the value"
         case .invalidTableHeader: return "invalid table header"
@@ -98,7 +103,6 @@ extension TOMLError.Kind {
 extension TOMLFeature {
     fileprivate var name: String {
         switch self {
-        case .array: return "arrays"
         case .inlineTable: return "inline tables"
         case .arrayOfTables: return "arrays of tables"
         case .dottedKey: return "dotted keys"
@@ -165,6 +169,7 @@ private struct ConfigLoader {
         switch entry.key {
         case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
         case "centre-floating": if let centre = bool(entry, key: "centre-floating") { config.centreFloating = centre }
+        case "floating-apps": if let apps = bundleIDs(entry) { config.floatingApps = apps }
         case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
         case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
         case "borders", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
@@ -179,7 +184,36 @@ private struct ConfigLoader {
         case "resize-bindings": if let bindings = bindings(table, .resize) { config.resizeBindings = bindings }
         case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
         case "centre-floating": fail(table.line, .wrongType(key: "centre-floating", expected: .boolean))
+        case "floating-apps": fail(table.line, .wrongType(key: "floating-apps", expected: .array))
         default: fail(table.line, .unknownTable(table.name))
+        }
+    }
+
+    // MARK: Floating apps
+
+    /// The entry's bundle IDs; nil when it is not an array or any element is not a bundle ID.
+    private mutating func bundleIDs(_ entry: TOMLEntry) -> Set<String>? {
+        guard case .array(let elements) = entry.value else {
+            fail(entry.line, .wrongType(key: "floating-apps", expected: .array))
+            return nil
+        }
+        var ids: Set<String> = []
+        let before = errors.count
+        for (element, line) in zip(elements, entry.elementLines) {
+            guard case .string(let id) = element, Self.isBundleID(id) else {
+                if case .string(let id) = element { fail(line, .badBundleID(id)) }
+                continue
+            }
+            ids.insert(id)
+        }
+        return errors.count == before ? ids : nil
+    }
+
+    /// Two or more parts of letters, digits, "-" and "_", separated by single dots.
+    private static func isBundleID(_ id: String) -> Bool {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count >= 2 && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
         }
     }
 

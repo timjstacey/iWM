@@ -143,7 +143,6 @@ private func value(_ text: String) throws -> TOMLValue {
         ("[]", 1, .invalidTableHeader),
         ("[a.b]", 1, .unsupported(.dottedKey)),
         ("key = 99999999999999999999", 1, .numberOutOfRange),
-        ("k = [1, 2]", 1, .unsupported(.array)),
         ("k = {a = 1}", 1, .unsupported(.inlineTable)),
         ("[[t]]", 1, .unsupported(.arrayOfTables)),
         ("a.b = 1", 1, .unsupported(.dottedKey)),
@@ -165,7 +164,7 @@ private func value(_ text: String) throws -> TOMLValue {
     @Test(arguments: [
         ("ok = 1\n\nkey value", 3, TOMLError.Kind.expectedEquals),
         ("a = 1\n[t]\nb = foo", 3, .invalidValue),
-        ("a = 1\r\nb = 2\r\nc = [1]", 3, .unsupported(.array)),
+        ("a = 1\r\nb = 2\r\nc = {a = 1}", 3, .unsupported(.inlineTable)),
         ("k = 1\nk = 2", 2, .duplicateKey("k")),
         ("[t]\nk = 1\n\nk = 2", 4, .duplicateKey("k")),
         ("[t]\nx = 1\n[u]\n[t]", 4, .duplicateTable("t")),
@@ -179,5 +178,94 @@ private func value(_ text: String) throws -> TOMLValue {
         let error = failure("a = 1\nb = foo\nc = 2\nd = [1]\ne\n")
         #expect(error?.line == 2)
         #expect(error?.kind == .invalidValue)
+    }
+}
+
+// Arrays of strings (issue 14). The error kinds are not pinned, only that the parse fails and on which line.
+@Suite struct TOMLArrayTests {
+    @Test(arguments: [
+        ("a = []", TOMLValue.array([])),
+        ("a = [ ]", .array([])),
+        (#"a = ["x"]"#, .array([.string("x")])),
+        (#"a = ["x", "y"]"#, .array([.string("x"), .string("y")])),
+        (#"a = [ "x" ,'y' ]"#, .array([.string("x"), .string("y")])),
+        (#"a = ["x",]"#, .array([.string("x")])),
+        (#"a = ["x"] # after"#, .array([.string("x")])),
+        (##"a = ["x, y", "#z"]"##, .array([.string("x, y"), .string("#z")])),
+        ("a = [\n]", .array([])),
+        ("a = [\n  \"x\",\n  \"y\",\n]", .array([.string("x"), .string("y")])),
+        ("a = [\n  \"x\",\n  \"y\"]", .array([.string("x"), .string("y")])),
+        ("a = [\"x\",\n\"y\"\n]", .array([.string("x"), .string("y")])),
+        ("a = [\n  # first\n  \"x\", # why\n\n  # between\n  \"y\",\n  # last\n]", .array([.string("x"), .string("y")])),
+        ("a = [\r\n  \"x\",\r\n]", .array([.string("x")])),
+    ])
+    func anArrayIsRead(text: String, expected: TOMLValue) throws {
+        #expect(try value(text) == expected)
+    }
+
+    @Test func theEntryOfAMultiLineArrayIsOnItsFirstLine() throws {
+        let doc = try document("a = [\n\"x\",\n\"y\",\n]\nb = 2\n")
+        #expect(rows(doc.root) == [
+            Row(key: "a", value: .array([.string("x"), .string("y")]), line: 1),
+            Row(key: "b", value: .integer(2), line: 5),
+        ])
+    }
+
+    @Test func anArrayInATableIsRead() throws {
+        let doc = try document("[t]\nk = [\n\"x\",\n]\nj = 1\n")
+        #expect(rows(doc.tables[0].entries) == [
+            Row(key: "k", value: .array([.string("x")]), line: 2),
+            Row(key: "j", value: .integer(1), line: 5),
+        ])
+    }
+
+    @Test func twoArraysAreRead() throws {
+        let doc = try document("a = [\"x\"]\nb = [\"y\"]\n")
+        #expect(doc.root.map(\.value) == [.array([.string("x")]), .array([.string("y")])])
+    }
+
+    @Test func aDuplicateKeyAfterAMultiLineArrayNamesItsLine() {
+        #expect(failure("a = [\n\"x\",\n]\na = 1")?.line == 4)
+        #expect(failure("a = [\n\"x\",\n]\na = 1")?.kind == .duplicateKey("a"))
+    }
+
+    @Test func aBadValueAfterAMultiLineArrayNamesItsLine() {
+        #expect(failure("a = [\n\"x\",\n]\n\nb = foo")?.line == 5)
+    }
+
+    @Test(arguments: [
+        ("a = [1]", 1),
+        ("a = [1.5]", 1),
+        ("a = [true]", 1),
+        (#"a = ["x", 2]"#, 1),
+        ("a = [\n\"x\",\n2,\n]", 3),
+        ("a = [\n\"x\",\n  {b = 1},\n]", 3),
+        ("a = [[\"x\"]]", 1),
+        ("a = [\n\"x\",\n[\"y\"],\n]", 3),
+        (#"a = ["x" "y"]"#, 1),
+        ("a = [\n\"x\"\n\"y\"\n]", 3),
+        (#"a = [,]"#, 1),
+        (#"a = ["x",,]"#, 1),
+        (#"a = ["x"] y"#, 1),
+        ("a = [\n\"x\",\n] y", 3),
+        (#"a = ["x]"#, 1),
+        ("ok = 1\na = [\"x\" 3]", 2),
+    ])
+    func aBadArrayIsRejectedOnItsLine(text: String, line: Int) {
+        #expect(failure(text)?.line == line)
+    }
+
+    @Test(arguments: [
+        #"a = ["x""#,
+        #"a = ["x","#,
+        "a = [\n\"x\",\n",
+        "a = [",
+    ])
+    func anUnterminatedArrayIsRejectedOnTheLineItStarts(text: String) {
+        #expect(failure(text)?.line == 1)
+    }
+
+    @Test func anUnterminatedArrayAfterOtherLinesNamesItsStartLine() {
+        #expect(failure("x = 1\ny = 2\na = [\n\"x\",\n")?.line == 3)
     }
 }

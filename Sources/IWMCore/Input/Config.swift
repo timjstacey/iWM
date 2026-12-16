@@ -64,6 +64,8 @@ public struct Config: Equatable, Sendable {
     public var gap: CGFloat
     /// Centre a window on its display when it first floats.
     public var centreFloating: Bool
+    /// Bundle IDs of the apps whose windows always float, as written in the config.
+    public var floatingApps: Set<String>
     /// The modifiers behind the `mod1` chord name and the default focus, resize and Space chords.
     public var mod1: Modifiers
     /// The modifiers behind the `mod2` chord name and the default move and send-to-desktop chords.
@@ -71,13 +73,15 @@ public struct Config: Equatable, Sendable {
 
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
-        centreFloating: Bool = true, mod1: Modifiers = .meh, mod2: Modifiers = .hyper
+        centreFloating: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
+        mod1: Modifiers = .meh, mod2: Modifiers = .hyper
     ) {
         self.bindings = bindings
         self.resizeBindings = resizeBindings
         self.borders = borders
         self.gap = gap
         self.centreFloating = centreFloating
+        self.floatingApps = floatingApps
         self.mod1 = mod1
         self.mod2 = mod2
     }

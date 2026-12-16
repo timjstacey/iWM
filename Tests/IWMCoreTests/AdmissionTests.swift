@@ -68,3 +68,39 @@ private let admission = Admission(floatingApps: ["com.example.exception"])
         #expect(Admission.knownFloatingApps.contains("com.apple.systempreferences"))
     }
 }
+
+@Suite struct AdmissionCaseTests {
+    @Test(arguments: ["com.example.exception", "COM.EXAMPLE.EXCEPTION", "Com.Example.Exception"])
+    func aListedIDMatchesWhateverTheCaseOfTheBundleID(bundleID: String) {
+        let admission = Admission(floatingApps: ["com.example.exception"])
+        #expect(admission.decide(WindowFacts(), bundleID: bundleID) == .float(.appException))
+    }
+
+    @Test(arguments: ["com.Example.Exception", "COM.EXAMPLE.EXCEPTION"])
+    func aMixedCaseListedIDMatchesALowerCaseBundleID(listed: String) {
+        let admission = Admission(floatingApps: [listed])
+        #expect(admission.decide(WindowFacts(), bundleID: "com.example.exception") == .float(.appException))
+    }
+
+    @Test func aMixedCaseListedIDMatchesAMixedCaseBundleID() {
+        let admission = Admission(floatingApps: ["com.APPLE.TextEdit"])
+        #expect(admission.decide(WindowFacts(), bundleID: "Com.Apple.textedit") == .float(.appException))
+    }
+
+    @Test func aDifferentIDStillDoesNotMatch() {
+        let admission = Admission(floatingApps: ["com.example.exception"])
+        #expect(admission.decide(WindowFacts(), bundleID: "COM.EXAMPLE.OTHER") == .manage)
+    }
+
+    @Test func anEmptyListFloatsNothing() {
+        #expect(Admission(floatingApps: []).decide(WindowFacts(), bundleID: "com.apple.calculator") == .manage)
+    }
+
+    @Test func calculatorIsAKnownFloatingApp() {
+        #expect(Admission.knownFloatingApps.contains("com.apple.calculator"))
+    }
+
+    @Test func theDefaultAdmissionFloatsCalculator() {
+        #expect(Admission().decide(WindowFacts(), bundleID: "com.apple.Calculator") == .float(.appException))
+    }
+}

@@ -39,6 +39,13 @@ gap = 10
 # with the float key. false leaves them where the app puts them.
 centre-floating = true
 
+# Bundle IDs of apps whose windows always float. This list replaces the built-in one, so keep
+# the default entries you still want; an empty list floats no app. IDs ignore case, and an ID for an
+# app that is not installed does no harm. "Reload config" applies the list to windows already open.
+# To find an app's ID, run /Applications/iWM.app/Contents/MacOS/iwm --list-apps
+# or osascript -e 'id of app "Calculator"'.
+floating-apps = ["com.apple.systempreferences", "com.apple.calculator"]
+
 [borders]
 # Ring thickness in points, 1 to 16.
 width = 2

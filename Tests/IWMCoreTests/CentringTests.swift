@@ -142,3 +142,47 @@ private func managed() -> Registry {
         #expect(Centring.windows(before: reg.windows, after: reg, fresh: [wid]) == [])
     }
 }
+
+@Suite struct CentringFloatingAppsChangedTests {
+    private func listing() -> WindowEvent { .floatingAppsChanged([exception, "com.example.plain"]) }
+
+    @Test func aManagedWindowOfANewlyListedAppCentres() {
+        var reg = managed()
+        #expect(centring(&reg, listing()) == [wid])
+    }
+
+    @Test func aUserFloatedWindowOfANewlyListedAppDoesNotCentre() {
+        var reg = managed()
+        _ = reg.apply(.floatToggled(wid))
+        #expect(centring(&reg, listing()) == [])
+    }
+
+    @Test func aDialogOfANewlyListedAppDoesNotCentre() {
+        var reg = undescribed()
+        _ = reg.apply(.described(wid, WindowFacts(subrole: "AXDialog")))
+        #expect(centring(&reg, listing()) == [])
+    }
+
+    @Test func aWindowOfAnUnlistedAppDoesNotCentre() {
+        var reg = managed()
+        #expect(centring(&reg, .floatingAppsChanged([exception])) == [])
+    }
+
+    @Test func aWindowAlreadyFloatingAsAnAppExceptionDoesNotCentreAgain() {
+        var reg = managed()
+        _ = reg.apply(listing())
+        #expect(centring(&reg, .floatingAppsChanged([exception, "com.example.plain", "com.example.more"])) == [])
+    }
+
+    @Test func aWindowGoingBackToManagedDoesNotCentre() {
+        var reg = managed()
+        _ = reg.apply(listing())
+        #expect(centring(&reg, .floatingAppsChanged([exception])) == [])
+    }
+
+    @Test func aResizeRefusedWindowDoesNotCentreAgain() {
+        var reg = managed()
+        _ = reg.apply(.resizeRefused(wid))
+        #expect(centring(&reg, listing()) == [])
+    }
+}

@@ -15,6 +15,7 @@ public enum Centring {
         guard let facts = record.facts, isStandard(facts) else { return false }
         if record.isUserFloated && before?.isUserFloated != true { return true }
         if record.decision == .float(.resizeRefused) && before?.decision != record.decision { return true }
+        if before?.decision == .manage, before?.isUserFloated == false, record.decision == .float(.appException) { return true }
         guard isFresh, before?.decision == nil, let decision = record.decision else { return false }
         switch decision {
         case .float(.appException), .float(.noZoomButton), .float(.allSpaces): return true
