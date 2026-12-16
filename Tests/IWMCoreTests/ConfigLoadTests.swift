@@ -23,6 +23,21 @@ private func kinds(_ text: String) -> [ConfigError.Kind] { errors(text).map(\.ki
 
 private func colour(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Colour { Colour(r: r, g: g, b: b) }
 
+@Suite struct ConfigCentreFloatingTests {
+    @Test func centringIsOnByDefault() {
+        #expect(Config.default.centreFloating == true)
+    }
+
+    @Test(arguments: [("centre-floating = false", false), ("centre-floating = true", true)])
+    func theSwitchIsRead(text: String, expected: Bool) throws {
+        #expect(try good(text).centreFloating == expected)
+    }
+
+    @Test func aMissingKeyKeepsTheDefault() throws {
+        #expect(try good("gap = 3").centreFloating == true)
+    }
+}
+
 @Suite struct ConfigDefaultsTests {
     @Test func defaultGapIsTen() {
         #expect(Config.default.gap == 10)
@@ -159,6 +174,8 @@ private func colour(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Colour { Colour(r: r,
 
     @Test(arguments: [
         ("gap = \"10\"", 1, ConfigError.Kind.wrongType(key: "gap", expected: .number)),
+        ("centre-floating = 1", 1, .wrongType(key: "centre-floating", expected: .boolean)),
+        ("centre-floating = \"true\"", 1, .wrongType(key: "centre-floating", expected: .boolean)),
         ("[borders]\nwidth = true", 2, .wrongType(key: "borders.width", expected: .number)),
         ("[borders]\nactive = 3", 2, .wrongType(key: "borders.active", expected: .string)),
         ("borders = 1", 1, .wrongType(key: "borders", expected: .table)),

@@ -251,6 +251,12 @@ public struct Registry: Equatable, Sendable {
         Set(windows.values.filter(isFloatingBordered).map(\.id))
     }
 
+    /// The window exists, is a standard window and floats as an app window, visible or not.
+    public func floatsAsStandardApp(_ wid: WindowID) -> Bool {
+        guard let record = windows[wid], let facts = record.facts else { return false }
+        return isStandard(facts) && floatsAsApp(record)
+    }
+
     private func isFloatingBordered(_ record: WindowRecord) -> Bool {
         guard let facts = record.facts, isStandard(facts), floatsAsApp(record), isVisible(record, facts: facts)
         else { return false }

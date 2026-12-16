@@ -44,8 +44,8 @@ private func pairs(_ table: TOMLTable) -> [String] {
         #expect(config == Config.default)
     }
 
-    @Test func theExampleSetsTheModsAndTheGapAtTheRoot() throws {
-        #expect(try exampleDocument().root.map(\.key).sorted() == ["gap", "mod1", "mod2"])
+    @Test func theExampleSetsTheModsTheGapAndCentringAtTheRoot() throws {
+        #expect(try exampleDocument().root.map(\.key).sorted() == ["centre-floating", "gap", "mod1", "mod2"])
     }
 
     @Test func theExampleSetsTheModsToMehAndHyper() throws {

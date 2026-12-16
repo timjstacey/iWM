@@ -88,3 +88,78 @@ import IWMCore
         #expect(excludingMenuBars(portrait, display: portrait, menuBars: []) == portrait)
     }
 }
+
+private let visible = CGRect(x: 0, y: 30, width: 1440, height: 870)
+
+@Suite struct CentredTests {
+    @Test func aSmallerWindowIsCentredInTheVisibleFrame() {
+        let result = centred(CGRect(x: 5, y: 7, width: 400, height: 300), in: visible)
+        #expect(result == CGRect(x: 520, y: 315, width: 400, height: 300))
+    }
+
+    @Test func aDisplayAtANegativeXCentresInItsOwnCoordinates() {
+        let second = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let result = centred(CGRect(x: 0, y: 0, width: 800, height: 600), in: second)
+        #expect(result == CGRect(x: -1360, y: 240, width: 800, height: 600))
+    }
+
+    @Test func aDisplayAboveCentresAtANegativeY() {
+        let above = CGRect(x: 0, y: -1080, width: 1920, height: 1055)
+        let result = centred(CGRect(x: 10, y: 10, width: 1000, height: 55), in: above)
+        #expect(result == CGRect(x: 460, y: -580, width: 1000, height: 55))
+    }
+
+    @Test func aWindowTallerThanTheFrameIsPinnedToTheTopAndCentredAcrossTheWidth() {
+        let result = centred(CGRect(x: 0, y: 0, width: 400, height: 1000), in: visible)
+        #expect(result == CGRect(x: 520, y: 30, width: 400, height: 1000))
+    }
+
+    @Test func aWindowWiderThanTheFrameIsPinnedToTheLeftAndCentredDownTheHeight() {
+        let second = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let result = centred(CGRect(x: 0, y: 0, width: 2500, height: 600), in: second)
+        #expect(result == CGRect(x: -1920, y: 240, width: 2500, height: 600))
+    }
+
+    @Test func aWindowLargerOnBothAxesIsPinnedToTheTopLeft() {
+        let result = centred(CGRect(x: 100, y: 100, width: 2000, height: 1000), in: visible)
+        #expect(result == CGRect(x: 0, y: 30, width: 2000, height: 1000))
+    }
+
+    @Test func aWindowTheSizeOfTheFrameFillsIt() {
+        #expect(centred(visible.offsetBy(dx: 50, dy: 50), in: visible) == visible)
+    }
+}
+
+@Suite struct DisplayForFrameTests {
+    private static let displays = [
+        CGRect(x: 0, y: 0, width: 1440, height: 900),
+        CGRect(x: 1440, y: -180, width: 1920, height: 1080),
+    ]
+
+    @Test func theDisplayHoldingTheCentrePointWins() {
+        let frame = CGRect(x: 1500, y: 100, width: 400, height: 300)
+        #expect(display(for: frame, among: Self.displays) == 1)
+    }
+
+    @Test func theCentrePointBeatsALargerOverlapElsewhere() {
+        // Centre (1000, 450) is on display 0.
+        let frame = CGRect(x: 700, y: 300, width: 600, height: 300)
+        #expect(display(for: frame, among: Self.displays) == 0)
+    }
+
+    @Test func aCentreInNoDisplayFallsBackToTheLargestOverlap() {
+        let gapped = [CGRect(x: 0, y: 0, width: 1000, height: 1000), CGRect(x: 1200, y: 0, width: 1000, height: 1000)]
+        // Centre x = 1150 lies in the gap; 100 pt overlap with display 0, 200 pt with display 1.
+        let frame = CGRect(x: 900, y: 100, width: 500, height: 200)
+        #expect(display(for: frame, among: gapped) == 1)
+    }
+
+    @Test func aFrameTouchingNoDisplayHasNoDisplay() {
+        let frame = CGRect(x: 5000, y: 5000, width: 100, height: 100)
+        #expect(display(for: frame, among: Self.displays) == nil)
+    }
+
+    @Test func noDisplaysGiveNil() {
+        #expect(display(for: CGRect(x: 0, y: 0, width: 10, height: 10), among: []) == nil)
+    }
+}

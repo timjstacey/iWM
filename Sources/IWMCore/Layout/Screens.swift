@@ -39,3 +39,28 @@ public func excludingMenuBars(_ visible: CGRect, display: CGRect, menuBars: [CGR
     }
     return CGRect(x: visible.minX, y: top, width: visible.width, height: visible.maxY - top)
 }
+
+/// `frame` with its size kept and its centre on `visible`'s. On an axis where the window is larger
+/// than `visible`, its origin is `visible`'s minimum on that axis.
+public func centred(_ frame: CGRect, in visible: CGRect) -> CGRect {
+    func origin(_ size: CGFloat, _ low: CGFloat, _ extent: CGFloat) -> CGFloat {
+        size > extent ? low : low + (extent - size) / 2
+    }
+    return CGRect(
+        x: origin(frame.width, visible.minX, visible.width), y: origin(frame.height, visible.minY, visible.height),
+        width: frame.width, height: frame.height)
+}
+
+/// The index of the display holding `frame`'s centre, else the one it overlaps most; nil when it
+/// touches none.
+public func display(for frame: CGRect, among displays: [CGRect]) -> Int? {
+    let centre = CGPoint(x: frame.midX, y: frame.midY)
+    if let index = displays.firstIndex(where: { $0.contains(centre) }) { return index }
+    let overlaps = displays.map { area($0.intersection(frame)) }
+    guard let best = overlaps.max(), best > 0 else { return nil }
+    return overlaps.firstIndex(of: best)
+}
+
+private func area(_ rect: CGRect) -> CGFloat {
+    rect.isNull ? 0 : rect.width * rect.height
+}
