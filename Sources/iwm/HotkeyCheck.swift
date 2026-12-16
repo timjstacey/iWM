@@ -95,7 +95,7 @@ import IWMCore
         switch press.binding.action {
         case .focus: progress.focusSeen = true
         case .move: progress.moveSeen = true
-        case .resize, .toggleFullScreen, .toggleFloat, .toggleResizeMode, .exitResizeMode, .sendToDesktop: break
+        case .resize, .toggleFullScreen, .toggleLayout, .toggleFloat, .toggleResizeMode, .exitResizeMode, .sendToDesktop: break
         }
         if !progress.roles.contains(press.focus) { progress.roles.append(press.focus) }
         showProgress()

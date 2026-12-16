@@ -79,6 +79,10 @@ its default, the chord and action names, and the value ranges. `--config <path>`
 list (System Settings and Calculator), and "Reload config" applies it to windows already open. Find
 an app's ID with `/Applications/iWM.app/Contents/MacOS/iwm --list-apps` (see Run).
 
+`layout` sets whether a Space iWM sees for the first time starts as master and stack or as a deck
+(windows layered on top of each other, the focused one in front), and `[deck]` sets how far each
+window behind the front one is shifted. `toggle-layout` (Meh+D) switches the active Space.
+
 Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping
 Caps Lock to Meh, and Caps Lock+Cmd to Hyper, is an optional convenience.

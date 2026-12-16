@@ -141,12 +141,6 @@ extension AXWindow {
         return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
     }
 
-    /// Asks the app to come to the front.
-    static func setFrontmost(_ app: AXUIElement) -> AXError {
-        AXUIElementSetMessagingTimeout(app, timeout)
-        return AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    }
-
     static func raise(_ element: AXUIElement) -> AXError {
         AXUIElementSetMessagingTimeout(element, timeout)
         return AXUIElementPerformAction(element, kAXRaiseAction as CFString)

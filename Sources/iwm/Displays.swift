@@ -21,8 +21,8 @@ struct DisplayInfo: Equatable {
     let viewport: Viewport
 
     /// The current displays, primary first. The menu bar is taken out of every display, not only
-    /// the main one (`visibleFrame` leaves it in on the others). `gap` is the config's.
-    @MainActor static func current(gap: CGFloat) -> [DisplayInfo] {
+    /// the main one (`visibleFrame` leaves it in on the others). `gap` and `deckOffset` are the config's.
+    @MainActor static func current(gap: CGFloat, deckOffset: CGSize) -> [DisplayInfo] {
         guard let primaryHeight = NSScreen.screens.first?.frame.height else { return [] }
         let bars = menuBars()
         return NSScreen.screens.compactMap { screen in
@@ -33,12 +33,12 @@ struct DisplayInfo: Equatable {
             return DisplayInfo(
                 uuid: uuid,
                 geom: DisplayGeom(frame: full, topInset: visible.minY - full.minY),
-                viewport: Viewport(frame: visible, gap: gap))
+                viewport: Viewport(frame: visible, gap: gap, deckOffset: deckOffset))
         }
     }
 
     /// True when both lists have the same displays with the same geometry and visible frames; the gap
-    /// is not compared, so a gap change alone is not a change of the display set.
+    /// and deck offset are not compared, so a change of either alone is not a change of the display set.
     static func sameGeometry(_ a: [DisplayInfo], _ b: [DisplayInfo]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { $0.uuid == $1.uuid && $0.geom == $1.geom && $0.viewport.frame == $1.viewport.frame }
     }

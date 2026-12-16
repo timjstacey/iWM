@@ -18,7 +18,9 @@ public enum Solver {
         guard let master = tile.master else { return layout }
         let whole = viewport.frame.insetBy(dx: viewport.gap, dy: viewport.gap)
         layout.frames[master] = whole
-        if !tile.stack.isEmpty {
+        if tile.layout == .deck {
+            layout.frames = deck(tile, whole, viewport.deckOffset)
+        } else if !tile.stack.isEmpty {
             switch orientation {
             case .landscape: layout.frames = landscape(tile, master, viewport, minimumWidths, minimumHeights)
             case .portrait: layout.frames = portrait(tile, master, viewport, minimumHeights)
@@ -26,6 +28,29 @@ public enum Solver {
         }
         if let fullScreen = tile.fullScreen { layout.frames[fullScreen] = whole }
         return layout
+    }
+
+    /// Every window the same size, the front one at the bottom right of a cascade; each window
+    /// behind it sits one offset further up and left, and those deeper than the cap share the
+    /// backmost slot. The cap keeps the total offset within a quarter of `whole` on each axis.
+    private static func deck(_ tile: Tile, _ whole: CGRect, _ offset: CGSize) -> [WindowID: CGRect] {
+        let steps = min(tile.recency.count - 1, deckCap(whole.width, offset.width), deckCap(whole.height, offset.height))
+        let size = CGSize(width: whole.width - CGFloat(steps) * offset.width, height: whole.height - CGFloat(steps) * offset.height)
+        var frames: [WindowID: CGRect] = [:]
+        for (depth, window) in tile.recency.enumerated() {
+            let back = CGFloat(steps - min(depth, steps))
+            let origin = CGPoint(x: whole.minX + back * offset.width, y: whole.minY + back * offset.height)
+            frames[window] = CGRect(origin: origin, size: size)
+        }
+        return frames
+    }
+
+    /// The most offset steps that fit in a quarter of `length`; unlimited for no offset.
+    private static func deckCap(_ length: CGFloat, _ step: CGFloat) -> Int {
+        guard step > 0 else { return Int.max }
+        let cap = (length / 4 / step).rounded(.down)
+        guard cap.isFinite else { return Int.max }
+        return Int(min(max(cap, 0), CGFloat(Int32.max)))
     }
 
     /// The widest frame the layout gives any window: landscape caps the master at this share of

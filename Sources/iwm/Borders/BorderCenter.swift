@@ -99,12 +99,14 @@ import IWMCore
     }
 
     /// The focused window's own border goes directly above it, then every other window's border
-    /// that overlaps it goes just below it.
+    /// whose ring overlaps it goes just below it. A window that itself overlaps the focused one (a
+    /// deck) keeps its border directly above its own window, so a window in front still covers it.
     private func keepBelowFocused() {
         guard let focused, let target = frame(of: focused) else { return }
         if let own = borders[focused], own.panel.isVisible { own.panel.orderAbove(focused) }
         for (wid, border) in borders where wid != focused && border.panel.isVisible {
-            guard let frame = frame(of: wid), frame.insetBy(dx: -width, dy: -width).intersects(target)
+            guard let frame = frame(of: wid), frame.insetBy(dx: -width, dy: -width).intersects(target),
+                  !frame.intersects(target)
             else { continue }
             border.panel.order(.below, relativeTo: Int(focused.raw))
         }
