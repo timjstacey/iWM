@@ -35,12 +35,16 @@ import IWMCore
     private var activationGeneration = 0
     /// Counts focused-window observations, so a read that started before a newer one is dropped.
     private var focusGeneration = 0
+    /// The apps with a focused-window read loop running.
+    private var focusLoops: Set<Int32> = []
     private(set) var isStarted = false
 
     private lazy var observer = AppObserver(skyLight: skyLight) { [weak self] in self?.handle($0) }
 
     private static let titleDebounce: Duration = .milliseconds(150)
     private static let unreadableRetryDelay: Duration = .milliseconds(200)
+    private static let focusReadDelays: [Duration] = [0, 100, 200, 400, 800].map { .milliseconds($0) }
+    private static let focusReadDeadline: Duration = .seconds(1)
     private static let lateElementDelay: Duration = .milliseconds(50)
 
     init(skyLight: SkyLight?, queues: AXQueues) {
@@ -90,10 +94,61 @@ import IWMCore
         let generation = activationGeneration
         let focusAtStart = focusGeneration
         queues.readFocusedWindow(pid: pid) { [weak self] wid in
-            guard let self, generation == activationGeneration, focusAtStart == focusGeneration else { return }
-            focusObserved(wid)
-            if let wid { feed(.focused(wid)) }
+            guard let self else { return }
+            if generation == activationGeneration, focusAtStart == focusGeneration {
+                focusObserved(wid)
+                if let wid { feed(.focused(wid)) }
+            }
+            ensureFocus(pid)
         }
+    }
+
+    /// Whether the app is frontmost and a window of it is known while macOS focus is not on the app.
+    private func needsFocusRead(_ pid: Int32) -> Bool {
+        isFrontmost(pid) && registry.windows.keys.contains { registry.windows[$0]?.pid == pid && registry.needsFocusRead($0) }
+    }
+
+    /// Reads the front app's focused window at growing delays until a known window of it answers, or
+    /// the state no longer calls for it: the app may be slow to name its new window.
+    private func ensureFocus(_ pid: Int32) {
+        guard needsFocusRead(pid), !focusLoops.contains(pid) else { return }
+        focusLoops.insert(pid)
+        log("app \(pid) is frontmost with focus elsewhere, reading its focused window")
+        Task {
+            defer { focusLoops.remove(pid) }
+            var previous = Duration.zero
+            for delay in Self.focusReadDelays {
+                try? await Task.sleep(for: delay - previous)
+                previous = delay
+                guard needsFocusRead(pid) else { return }
+                let focusAtStart = focusGeneration
+                let clock = ContinuousClock()
+                let started = clock.now
+                let wid = await readFocusedWindow(pid)
+                let elapsed = clock.now - started
+                if elapsed > Self.focusReadDeadline {
+                    log("focused-window read of app \(pid) took \(elapsed), giving up")
+                    return
+                }
+                guard needsFocusRead(pid) else { return }
+                guard focusAtStart == focusGeneration else { continue }
+                guard let wid, registry.windows[wid]?.pid == pid else { continue }
+                focusObserved(wid)
+                feed(.focused(wid))
+                return
+            }
+            log("gave up reading the focused window of app \(pid)")
+        }
+    }
+
+    private func readFocusedWindow(_ pid: Int32) async -> WindowID? {
+        await withCheckedContinuation { continuation in
+            queues.readFocusedWindow(pid: pid) { continuation.resume(returning: $0) }
+        }
+    }
+
+    private func isFrontmost(_ pid: Int32) -> Bool {
+        pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
     /// Reports the window macOS has focused (nil when none) to the Controller.
@@ -186,7 +241,7 @@ import IWMCore
 
     private func handle(_ kind: AXKind, pid: Int32, element: AXUIElement) {
         // A background app changes its own focused or main window too; only the front app's is macOS focus.
-        if kind == .focused || kind == .main, pid == NSWorkspace.shared.frontmostApplication?.processIdentifier {
+        if kind == .focused || kind == .main, isFrontmost(pid) {
             focusObserved(AXWindow.windowID(element))
         }
         guard registry.apps[pid] != nil else { return }
@@ -250,6 +305,7 @@ import IWMCore
         feed(.appeared(wid, pid: pid, space: skyLight?.spaces(of: wid.raw).first))
         guard registry.windows[wid] != nil else { return forget(wid) }
         describe(wid)
+        ensureFocus(pid)
     }
 
     private func track(_ wid: WindowID, pid: Int32, element: AXUIElement) {
