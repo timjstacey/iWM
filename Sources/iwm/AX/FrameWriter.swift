@@ -16,6 +16,8 @@ struct WriteJob: Sendable {
     var isOffSpace = false
     /// Centres a floating window; its result is not judged as a tile write.
     var isCentre = false
+    /// A preview write during an edge drag; skipped once a newer job for the window exists, and its result is not judged.
+    var isLive = false
     /// Stamped by `FrameWriter.submit`; a delayed retry is dropped once a newer job for the window exists.
     var generation: UInt64 = 0
     /// Stamped by `FrameWriter.submit`; a job from an older epoch than the writer's is skipped.
@@ -45,6 +47,8 @@ struct WriteResult: Sendable {
     var isOffSpace = false
     /// The job's `isCentre`.
     var isCentre = false
+    /// The job's `isLive`.
+    var isLive = false
     /// The job's generation, from `FrameWriter.submit`.
     var generation: UInt64 = 0
     /// No newer job for the window had been submitted when the result came back; set on the main actor.
@@ -54,7 +58,7 @@ struct WriteResult: Sendable {
     static func cancelled(_ job: WriteJob) -> WriteResult {
         WriteResult(
             wid: job.op.window, op: job.op, landed: nil, isHit: false, error: nil, isStale: true, isOffSpace: job.isOffSpace,
-            isCentre: job.isCentre, generation: job.generation)
+            isCentre: job.isCentre, isLive: job.isLive, generation: job.generation)
     }
 }
 
@@ -76,6 +80,26 @@ private final class Epoch: @unchecked Sendable {
     }
 }
 
+/// The newest submitted generation per window, set on the main actor at submit and read on the
+/// apps' queues; only a live job's skip check uses it, since `AppQueue.latest` is set when a queue runs the submit.
+private final class Newest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [WindowID: UInt64] = [:]
+
+    subscript(window: WindowID) -> UInt64? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[window]
+        }
+        set {
+            lock.lock()
+            values[window] = newValue
+            lock.unlock()
+        }
+    }
+}
+
 /// Writes window frames over AX on each app's queue, so a hung app never blocks the main
 /// actor or another app. Results come back on the main actor through `onResult`.
 @MainActor final class FrameWriter {
@@ -86,10 +110,12 @@ private final class Epoch: @unchecked Sendable {
         /// The newest submitted generation per window. Touched only on `queue`.
         var latest: [WindowID: UInt64] = [:]
         let epoch: Epoch
+        let submitted: Newest
 
-        init(queue: DispatchQueue, epoch: Epoch) {
+        init(queue: DispatchQueue, epoch: Epoch, submitted: Newest) {
             self.queue = queue
             self.epoch = epoch
+            self.submitted = submitted
         }
     }
 
@@ -101,6 +127,7 @@ private final class Epoch: @unchecked Sendable {
     /// The newest submitted generation per window, for telling a stale result from a superseded one.
     private var newest: [WindowID: UInt64] = [:]
     private let epoch = Epoch()
+    private let newestSubmitted = Newest()
 
     nonisolated private static let retryDelay: DispatchTimeInterval = .milliseconds(500)
 
@@ -118,6 +145,7 @@ private final class Epoch: @unchecked Sendable {
             stamped.generation = generation
             stamped.epoch = submittedEpoch
             newest[job.op.window] = generation
+            newestSubmitted[job.op.window] = generation
             return stamped
         }
         let app = appQueue(pid)
@@ -181,7 +209,7 @@ private final class Epoch: @unchecked Sendable {
 
     private func appQueue(_ pid: Int32) -> AppQueue {
         if let existing = queues[pid] { return existing }
-        let created = AppQueue(queue: axQueues.queue(for: pid), epoch: epoch)
+        let created = AppQueue(queue: axQueues.queue(for: pid), epoch: epoch, submitted: newestSubmitted)
         queues[pid] = created
         return created
     }
@@ -205,7 +233,7 @@ private final class Epoch: @unchecked Sendable {
 
         var retries: [WriteJob] = []
         for job in jobs {
-            guard job.epoch == app.epoch.current else { deliver(.cancelled(job)); continue }
+            guard job.epoch == app.epoch.current, !isSuperseded(job, on: app) else { deliver(.cancelled(job)); continue }
             let result = perform(job, timeout: AXWindow.timeout)
             guard result.error == .cannotComplete, !isRetry else { deliver(result); continue }
             if !app.isSlow { log("app pid \(pid) is slow") }
@@ -221,6 +249,12 @@ private final class Epoch: @unchecked Sendable {
             }
             run(current, pid: pid, app: app, isRetry: true, deliver: deliver)
         }
+    }
+
+    /// A live job for a window that has a newer job; the newer one says where the window should be.
+    nonisolated private static func isSuperseded(_ job: WriteJob, on app: AppQueue) -> Bool {
+        guard job.isLive, let newest = app.submitted[job.op.window] else { return false }
+        return newest > job.generation
     }
 
     /// Origin and width took; only the height differs.
@@ -252,7 +286,7 @@ private final class Epoch: @unchecked Sendable {
             let isHit = landed.map { FramePlan.isHit(asked: rect, got: $0) } ?? false
             return WriteResult(
                 wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, isOffSpace: job.isOffSpace,
-                isCentre: job.isCentre, generation: job.generation)
+                isCentre: job.isCentre, isLive: job.isLive, generation: job.generation)
         }
     }
 

@@ -172,6 +172,7 @@ private struct ConfigLoader {
         case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
         case "layout": if let layout = layoutKind(entry) { config.layout = layout }
         case "centre-floating": if let centre = bool(entry, key: "centre-floating") { config.centreFloating = centre }
+        case "live-resize": if let live = bool(entry, key: "live-resize") { config.liveResize = live }
         case "floating-apps": if let apps = bundleIDs(entry) { config.floatingApps = apps }
         case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
         case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
@@ -189,6 +190,7 @@ private struct ConfigLoader {
         case "layout": fail(table.line, .wrongType(key: "layout", expected: .string))
         case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
         case "centre-floating": fail(table.line, .wrongType(key: "centre-floating", expected: .boolean))
+        case "live-resize": fail(table.line, .wrongType(key: "live-resize", expected: .boolean))
         case "floating-apps": fail(table.line, .wrongType(key: "floating-apps", expected: .array))
         default: fail(table.line, .unknownTable(table.name))
         }

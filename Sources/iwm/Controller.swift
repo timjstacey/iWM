@@ -91,6 +91,10 @@ import IWMCore
     /// The window each pending drop swaps with: the one under the cursor at the release, recorded only
     /// when exactly one window was dropped. Cleared with the drop's `pendingDrops` entry.
     private var dropTargets: [WindowID: WindowID] = [:]
+    /// The live edge drag in progress, when `live-resize` is on.
+    private var live = LiveResize()
+    /// The display link that ticks the live drag; nil while none runs.
+    private var liveTicker: DisplayTicker?
     /// Windows that got an op, or a write result, while their tile was not on an active Space: written
     /// again when it becomes active, so the first-resize and minimum rules see them as today.
     private var offSpaceWritten: Set<WindowID> = []
@@ -432,6 +436,7 @@ import IWMCore
         dragHidden.removeAll()
         awaitingWrite.removeAll()
         dragged.removeAll()
+        endLive()
         pendingDrops.removeAll()
         dropTargets.removeAll()
         landed.removeAll()
@@ -458,6 +463,7 @@ import IWMCore
         guard isStarted, isPaused else { return }
         isPaused = false
         dragged.removeAll()
+        endLive()
         pendingDrops.removeAll()
         dropTargets.removeAll()
         awaitingWrite.removeAll()
@@ -992,6 +998,7 @@ import IWMCore
         }
         awaitingWrite.remove(wid)
         if isTiled, !writtenDuringDrag.contains(wid) { dragged.insert(wid) }
+        if dragged.contains(wid) { startLive(wid) }
         if dragHidden.insert(wid).inserted { updateBorders() }
         watchMouse()
     }
@@ -1021,7 +1028,9 @@ import IWMCore
     }
 
     /// Groups the ops by app and queues them; a window without an element is skipped and left out of the cache.
-    private func submit(_ ops: [WindowOp]) {
+    /// Returns the windows that were queued. `isLive` marks the preview writes of an edge drag.
+    @discardableResult
+    private func submit(_ ops: [WindowOp], isLive: Bool = false) -> [WindowID] {
         var byPid: [Int32: [WriteJob]] = [:]
         var submitted: [WindowID] = []
         for op in ops {
@@ -1031,13 +1040,14 @@ import IWMCore
                 written[op.window] = nil
                 continue
             }
-            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op, isOffSpace: activeKey(of: op.window) == nil))
+            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op, isOffSpace: activeKey(of: op.window) == nil, isLive: isLive))
             submitted.append(op.window)
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
         let onSpace = submitted.filter { activeKey(of: $0) != nil }
         settleWrittenDrags(onSpace)
         if Self.isMouseDown { watchDrag(onSpace) }
+        return submitted
     }
 
     /// iWM's own write supersedes a drag: a dragged window written before its drop is read is
@@ -1102,6 +1112,7 @@ import IWMCore
         while !Task.isCancelled {
             while !Task.isCancelled, Self.isMouseDown { try? await Task.sleep(for: .seconds(Self.dragPoll)) }
             guard !Task.isCancelled else { return }
+            endLive()
             let release = Release(
                 candidates: WindowUnderCursor.candidates(), dragged: dragged, mouseDowns: Self.leftMouseDowns)
             showDraggedBorders()
@@ -1204,6 +1215,81 @@ import IWMCore
         }
         pendingDrops[wid] = got
         flushUnlessBuffered()
+    }
+
+    // MARK: Live resize
+
+    /// `wid`, a tiled window the user is dragging, is due a preview; the display link runs until the
+    /// button comes up or nothing is due for a few frames.
+    private func startLive(_ wid: WindowID) {
+        guard config.liveResize else { return }
+        live.mark(wid)
+        guard liveTicker == nil else { return }
+        let screen = skyLight?.bounds(of: wid.raw).flatMap(screen(containing:)) ?? NSScreen.main
+        guard let screen else { return }
+        liveTicker = DisplayTicker(screen: screen) { [weak self] in self?.liveTick() }
+    }
+
+    /// The screen holding the most of `frame`, a frame in global top-left coordinates.
+    private func screen(containing frame: CGRect) -> NSScreen? {
+        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return nil }
+        let area = { (screen: NSScreen) -> CGFloat in
+            let top = CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
+            let overlap = top.intersection(frame)
+            return overlap.isNull ? 0 : overlap.width * overlap.height
+        }
+        return NSScreen.screens.filter { area($0) > 0 }.max { area($0) < area($1) }
+    }
+
+    /// One display frame of a live drag: the preview, if one is due, written to the neighbours.
+    private func liveTick() {
+        guard Self.isMouseDown, !isPaused else { return endLive() }
+        // As the flush: held while a display change or a Space transition is open; the preview stays due.
+        guard !isDisplayChangeOpen, tracker.nextQuietCheck(at: Self.now) == nil else { return }
+        switch live.tick() {
+        case .wait: return
+        case .idle: return stopLiveTicker()
+        case .preview: previewLive()
+        }
+    }
+
+    /// Previews the drag from the dragged window's frame now against the frame it landed at, and
+    /// writes the neighbours that must move. The dragged window is never written. When the preview
+    /// has gone (the edge is back at the start, at a minimum, or the drag became a move) after
+    /// neighbours were written, they are written back to the committed layout.
+    private func previewLive() {
+        guard let wid = live.window, let old = landed[wid], let new = skyLight?.bounds(of: wid.raw),
+            let layout = workspaces.previewDrop(wid, from: old, to: new) ?? committedLayout(of: wid)
+        else { return }
+        let ops = live.ops(for: layout, excluding: dragged) { [self] in writtenFrame(of: $0) }
+        let submitted = Set(submit(ops, isLive: true))
+        live.submitted(ops.filter { submitted.contains($0.window) }, at: Self.now)
+        live.skip(ops.map(\.window).filter { !submitted.contains($0) })
+    }
+
+    /// The solved layout of the dragged window's display, once this drag has written neighbours.
+    private func committedLayout(of wid: WindowID) -> Layout? {
+        guard live.hasWritten, let display = workspaces.space(of: wid)?.display else { return nil }
+        return workspaces.layout(on: display)
+    }
+
+    /// A live write came back, stale or not: it is not judged, and the window may have a newer frame waiting.
+    private func liveWrote(_ wid: WindowID) {
+        live.finished(wid, at: Self.now)
+        guard let window = live.window else { return }
+        startLive(window)
+    }
+
+    private func stopLiveTicker() {
+        liveTicker?.stop()
+        liveTicker = nil
+    }
+
+    /// The drag is over (or paused): the link stops, the drag's line is logged and the state cleared.
+    private func endLive() {
+        stopLiveTicker()
+        if let summary = live.summary { log(summary) }
+        live = LiveResize()
     }
 
     // MARK: Drops
@@ -1315,6 +1401,7 @@ import IWMCore
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
         guard !result.isCentre else { return centreWrote(result) }
+        guard !result.isLive else { return liveWrote(wid) }
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         guard workspaces.space(of: wid) != nil else { return log("write result \(wid.raw) \(label(of: wid)): not in a tile, ignored") }
         if let error = result.error {
