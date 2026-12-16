@@ -32,6 +32,8 @@ public enum DropResult: Equatable, Sendable {
     case resized
     /// The window left its tile and joined this Space's tile.
     case moved(SpaceKey)
+    /// The window took the slot of this window of the same tile, which took the window's slot.
+    case swapped(WindowID)
 }
 
 public enum EdgeDrag {

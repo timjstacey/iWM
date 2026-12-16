@@ -192,17 +192,21 @@ public struct Workspaces: Equatable, Sendable {
     }
 
     /// Applies a user drag of `window` from its last read-back frame `old` to `new`. A title-bar
-    /// drag onto another display moves the window to that display's active tile; a drag of shared
-    /// edges sets the tile's ratio or weights (held to the learned minimums); anything else, or
-    /// a drag that changes nothing visible, is a snap back with the tile untouched.
-    public mutating func drop(_ window: WindowID, from old: CGRect, to new: CGRect) -> DropResult {
+    /// drag onto another display moves the window to that display's active tile; a title-bar drag
+    /// on the same display swaps it with `onto`, the window under the cursor, if that is another
+    /// window of the same master/stack tile with no full-screen window; a drag of shared edges
+    /// sets the tile's ratio or weights (held to the learned minimums); anything else, or a drag
+    /// that changes nothing visible, is a snap back with the tile untouched.
+    public mutating func drop(
+        _ window: WindowID, from old: CGRect, to new: CGRect, onto: WindowID? = nil
+    ) -> DropResult {
         guard let key = space(of: window), let (active, viewport) = activeKey(on: key.display), active == key,
               let tile = tiles[key] else { return .unchanged }
         switch EdgeDrag.classify(old: old, new: new) {
         case .none: return .unchanged
-        case .move: return dropMove(window, to: new, from: key)
+        case .move: return dropMove(window, to: new, from: key, onto: onto)
         case .resize(let edges):
-            guard !isMove(edges, to: new, from: key) else { return dropMove(window, to: new, from: key) }
+            guard !isMove(edges, to: new, from: key) else { return dropMove(window, to: new, from: key, onto: onto) }
             return dropResize(window, edges, to: new, in: key, tile, viewport)
         }
     }
@@ -250,10 +254,19 @@ public struct Workspaces: Equatable, Sendable {
         }.sorted()
     }
 
-    private mutating func dropMove(_ window: WindowID, to new: CGRect, from key: SpaceKey) -> DropResult {
-        guard let target = dropTarget(for: new), target != key.display, let moved = moveToDisplay(window, to: target)
-        else { return .snapBack }
+    private mutating func dropMove(
+        _ window: WindowID, to new: CGRect, from key: SpaceKey, onto: WindowID?
+    ) -> DropResult {
+        guard let target = dropTarget(for: new), target != key.display else { return dropSwap(window, onto: onto, in: key) }
+        guard let moved = moveToDisplay(window, to: target) else { return .snapBack }
         return .moved(moved)
+    }
+
+    /// Swaps the window with `onto` in a master/stack tile with no full-screen window; else a snap back.
+    private mutating func dropSwap(_ window: WindowID, onto: WindowID?, in key: SpaceKey) -> DropResult {
+        guard let onto, let tile = tiles[key], tile.layout == .masterStack, tile.fullScreen == nil,
+              tiles[key]?.swap(window, with: onto) == true else { return .snapBack }
+        return .swapped(onto)
     }
 
     private mutating func dropResize(

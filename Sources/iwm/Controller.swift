@@ -88,6 +88,9 @@ import IWMCore
     private var dragged: Set<WindowID> = []
     /// The real frames of dragged windows after the release, applied by the next flush.
     private var pendingDrops: [WindowID: CGRect] = [:]
+    /// The window each pending drop swaps with: the one under the cursor at the release, recorded only
+    /// when exactly one window was dropped. Cleared with the drop's `pendingDrops` entry.
+    private var dropTargets: [WindowID: WindowID] = [:]
     /// Windows that got an op, or a write result, while their tile was not on an active Space: written
     /// again when it becomes active, so the first-resize and minimum rules see them as today.
     private var offSpaceWritten: Set<WindowID> = []
@@ -430,6 +433,7 @@ import IWMCore
         awaitingWrite.removeAll()
         dragged.removeAll()
         pendingDrops.removeAll()
+        dropTargets.removeAll()
         landed.removeAll()
         queuedActions.removeAll()
         heldActions.removeAll()
@@ -455,6 +459,7 @@ import IWMCore
         isPaused = false
         dragged.removeAll()
         pendingDrops.removeAll()
+        dropTargets.removeAll()
         awaitingWrite.removeAll()
         landed.removeAll()
         dragHidden.removeAll()
@@ -1037,7 +1042,8 @@ import IWMCore
 
     /// iWM's own write supersedes a drag: a dragged window written before its drop is read is
     /// rewritten and checked like one written during the drag, and a drop read but not yet applied
-    /// is discarded. Their hidden borders come back through the rewrite path or at once.
+    /// is discarded. Their hidden borders come back through the rewrite path or at once. A written
+    /// window loses its swap target, whether its frame is still being read or already read.
     private func settleWrittenDrags(_ windows: [WindowID]) {
         let written = Set(windows)
         let draggedWritten = dragged.intersection(written)
@@ -1046,6 +1052,7 @@ import IWMCore
             writtenDuringDrag.formUnion(draggedWritten)
             watchMouse()
         }
+        for wid in written { dropTargets[wid] = nil }
         let dropsWritten = Set(pendingDrops.keys).intersection(written)
         guard !dropsWritten.isEmpty else { return }
         for wid in dropsWritten { pendingDrops[wid] = nil }
@@ -1075,6 +1082,19 @@ import IWMCore
 
     private static var isMouseDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
 
+    /// How many left-button presses the session has seen; a change means a click happened between two reads.
+    private static var leftMouseDowns: UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+    }
+
+    /// What the cursor was over at a release: the windows under it, frontmost first, the windows
+    /// being dragged then, and the press count, which shows whether another click came before the drop settled.
+    private struct Release {
+        let candidates: [WindowID]
+        let dragged: Set<WindowID>
+        let mouseDowns: UInt32
+    }
+
     /// Waits for the button to come up, then serves its clients: the borders hidden during the
     /// drag that have no drop come back at once, and the dragged and rewritten windows are served
     /// after the settle. A new drag at any point goes back to waiting. Runs again while there is more.
@@ -1082,8 +1102,10 @@ import IWMCore
         while !Task.isCancelled {
             while !Task.isCancelled, Self.isMouseDown { try? await Task.sleep(for: .seconds(Self.dragPoll)) }
             guard !Task.isCancelled else { return }
+            let release = Release(
+                candidates: WindowUnderCursor.candidates(), dragged: dragged, mouseDowns: Self.leftMouseDowns)
             showDraggedBorders()
-            if !writtenDuringDrag.isEmpty || !dragged.isEmpty, await !serveRelease() { continue }
+            if !writtenDuringDrag.isEmpty || !dragged.isEmpty, await !serveRelease(release) { continue }
             if writtenDuringDrag.isEmpty, dragged.isEmpty { return }
         }
     }
@@ -1092,8 +1114,11 @@ import IWMCore
     /// drops and writes the windows written during the drag again, and checks once where they
     /// really are. Both are read only after the settle, so what came meanwhile (a carry after the
     /// click that started the watcher) is included; any left after the check go round again.
+    /// The swap target of the dropped window is the frontmost window under the cursor at the
+    /// release that was not being dragged, and only when exactly one window was dropped and no
+    /// other click came during the settle.
     /// False when the button went down again (everything is kept); true when done or cancelled.
-    private func serveRelease() async -> Bool {
+    private func serveRelease(_ release: Release) async -> Bool {
         try? await Task.sleep(for: .seconds(Self.dropSettle))
         guard !Task.isCancelled else { return true }
         if Self.isMouseDown { return false }
@@ -1105,6 +1130,11 @@ import IWMCore
         writtenDuringDrag.removeAll()
         if !windows.isEmpty { log("mouse up: rewriting \(windows.count) windows written during a drag") }
         for wid in windows { written[wid] = nil }
+        for wid in dropped { dropTargets[wid] = nil }
+        if dropped.count == 1, let wid = dropped.first, Self.leftMouseDowns == release.mouseDowns {
+            let excluded = dropped.union(release.dragged)
+            dropTargets[wid] = release.candidates.first { !excluded.contains($0) }
+        }
         readDroppedFrames(dropped)
         flushUnlessBuffered()
         guard !windows.isEmpty else { return true }
@@ -1152,6 +1182,7 @@ import IWMCore
             }
             if !readDroppedFrameFromAX(wid) { unreadable.insert(wid) }
         }
+        for wid in unreadable { dropTargets[wid] = nil }
         showBorders(of: unreadable)
     }
 
@@ -1167,7 +1198,10 @@ import IWMCore
 
     private func droppedFrameRead(_ wid: WindowID, got: CGRect?) {
         guard !isPaused else { return }
-        guard let got, activeKey(of: wid) != nil else { return showBorders(of: [wid]) }
+        guard let got, activeKey(of: wid) != nil else {
+            dropTargets[wid] = nil
+            return showBorders(of: [wid])
+        }
         pendingDrops[wid] = got
         flushUnlessBuffered()
     }
@@ -1182,13 +1216,17 @@ import IWMCore
         return drops.keys.sorted().map { wid in (wid, applyDrop(wid, to: drops[wid] ?? .null)) }
     }
 
+    /// Applies one drop, taking and removing the window's swap target from `dropTargets`. A swap
+    /// clears both windows' written targets so the write moves both to their new slots.
     private func applyDrop(_ wid: WindowID, to new: CGRect) -> DropResult {
+        let onto = dropTargets.removeValue(forKey: wid)
         guard let old = landed[wid] ?? writtenFrame(of: wid) else {
             log("drop \(wid.raw) \(label(of: wid)): no earlier frame, ignored")
             return .unchanged
         }
-        let result = workspaces.drop(wid, from: old, to: new)
+        let result = workspaces.drop(wid, from: old, to: new, onto: onto)
         if result != .unchanged { written[wid] = nil }
+        if case .swapped(let other) = result { written[other] = nil }
         log("drop \(wid.raw) \(label(of: wid)): \(EdgeDrag.classify(old: old, new: new).logText) -> \(describe(result, of: wid))")
         return result
     }
@@ -1203,6 +1241,7 @@ import IWMCore
         case .unchanged: return "unchanged"
         case .snapBack: return "snap back"
         case .moved(let key): return "moved to \(key.display)"
+        case .swapped(let other): return "swapped with \(other.raw) \(label(of: other))"
         case .resized:
             guard let tile = workspaces.space(of: wid).flatMap({ workspaces.tile($0) }) else { return "resized" }
             let weights = tile.weights.map { $0.formatted(.number.precision(.fractionLength(2))) }.joined(separator: " ")
@@ -1211,9 +1250,11 @@ import IWMCore
     }
 
     /// After the drops were written: the dropped windows' borders come back, and the ones the
-    /// tiles changed are checked once, as the rewritten windows are.
+    /// tiles changed, with the windows they were swapped with, are checked once, as the rewritten
+    /// windows are.
     private func finishDrops(_ drops: [(wid: WindowID, result: DropResult)]) {
-        let changed = Set(drops.filter { $0.result != .unchanged }.map(\.wid))
+        var changed = Set(drops.filter { $0.result != .unchanged }.map(\.wid))
+        for case (_, .swapped(let other)) in drops { changed.insert(other) }
         showBorders(of: Set(drops.map(\.wid)).subtracting(changed))
         guard !changed.isEmpty else { return }
         awaitingWrite.formUnion(changed)

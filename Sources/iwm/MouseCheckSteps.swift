@@ -1,5 +1,5 @@
 /// The guided hand run of phase 19 (`--mouse-check`): edge drags, drops and minimum widths, on the
-/// laptop (or the menu-bar display with the lid closed); steps 6 and 7 need a second display. Run with
+/// laptop (or the menu-bar display with the lid closed); steps 7 and 8 need a second display. Run with
 /// Brave, VS Code and kitty open on one Space of the laptop when iWM starts, and the second display's
 /// active Space empty or with one window. Hyper+N advances; Hyper+M marks a mismatch.
 extension StateCheck {
@@ -31,11 +31,19 @@ extension StateCheck {
             panel: "Drag an outer edge (the master's left, the stack's right, the top of the top stack window): it "
                 + "snaps back on release, nothing else changes. Hyper+N."),
         CheckStep(
-            spoken: "Drag a window by its title bar elsewhere on the same display and release. It snaps back to its "
-                + "slot and its border returns around the slot. Do the same with a corner drag into the stack. "
-                + "Press Hyper N.",
-            panel: "Drag a window by its title bar elsewhere on the same display, release: it snaps back to its slot, "
-                + "its border returns around the slot. Same for a corner drag into the stack. Hyper+N."),
+            spoken: "Drag a window by its title bar so the cursor ends over its own slot or the desktop, and release. "
+                + "It snaps back to its slot and its border returns around the slot. Do the same with a corner drag "
+                + "into the stack. Press Hyper N.",
+            panel: "Drag a window by its title bar, release with the cursor over its own slot or the desktop: it "
+                + "snaps back to its slot, its border returns around the slot. Same for a corner drag into the "
+                + "stack. Hyper+N."),
+        CheckStep(
+            spoken: "Drag a stack window by its title bar and release with the cursor over the master. The two swap: "
+                + "the dragged window is the master, focused and peach, and the old master takes its stack slot; "
+                + "the sizes stay. Then drag it onto a stack window: they swap the same way. Press Hyper N.",
+            panel: "Drag a stack window by its title bar, release with the cursor over the master: they swap, the "
+                + "dragged window is master, focused, peach; the old master takes its stack slot; sizes stay. Drag it "
+                + "onto a stack window: same swap. Hyper+N."),
         CheckStep(
             spoken: "Needs the second display. Drag a stack window to the second display and release. It joins the "
                 + "bottom of that display's stack, or fills it if it was empty, focused and peach, and the laptop's "
