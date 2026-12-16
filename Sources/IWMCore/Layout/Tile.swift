@@ -15,6 +15,11 @@ public enum Orientation: Equatable, Sendable {
     case landscape, portrait
 }
 
+/// How a tile is arranged: a master and a stack, or every window layered on top of the others.
+public enum LayoutKind: Equatable, Sendable {
+    case masterStack, deck
+}
+
 /// A direction in key order (h, j, k, l).
 public enum Direction: String, CaseIterable, Hashable, Sendable {
     case left, down, up, right
@@ -24,10 +29,13 @@ public enum Direction: String, CaseIterable, Hashable, Sendable {
 public struct Viewport: Equatable, Sendable {
     public var frame: CGRect
     public var gap: CGFloat
+    /// How far each deck window behind the front one is shifted up and left.
+    public var deckOffset: CGSize
 
-    public init(frame: CGRect, gap: CGFloat) {
+    public init(frame: CGRect, gap: CGFloat, deckOffset: CGSize = .zero) {
         self.frame = frame
         self.gap = gap
+        self.deckOffset = deckOffset
     }
 
     /// Portrait iff the frame is taller than wide.
@@ -36,8 +44,9 @@ public struct Viewport: Equatable, Sendable {
     }
 }
 
-/// One master window and a stack of the others, for one display and Space. Weights belong to
-/// stack slots, not windows; any window joining or leaving resets them and clears full screen.
+/// One master window and a stack of the others, for one display and Space, shown as master and
+/// stack or as a deck. Weights belong to stack slots, not windows; any window joining or leaving
+/// resets them and clears full screen.
 public struct Tile: Equatable, Sendable {
     /// The master/stack split: the master's share of the width (landscape) or height (portrait).
     public private(set) var ratio = 0.5
@@ -51,8 +60,18 @@ public struct Tile: Equatable, Sendable {
     /// The stack window focused most recently; the top stack window when it leaves.
     public private(set) var lastStack: WindowID?
     public private(set) var fullScreen: WindowID?
+    public private(set) var layout: LayoutKind
+    /// Every window, the most recently focused first; the deck's depth order, kept in both layouts.
+    public private(set) var recency: [WindowID] = []
 
-    public init() {}
+    public init(layout: LayoutKind = .masterStack) {
+        self.layout = layout
+    }
+
+    /// Switches between master/stack and the deck; windows, focus and order stay.
+    public mutating func toggleLayout() {
+        layout = layout == .deck ? .masterStack : .deck
+    }
 
     /// The master, then the stack top to bottom.
     public var windows: [WindowID] { (master.map { [$0] } ?? []) + stack }
@@ -77,11 +96,12 @@ public struct Tile: Equatable, Sendable {
     public mutating func append(_ window: WindowID) -> Bool {
         guard add(window) else { return false }
         focused = focused ?? window
+        recency.append(window)
         return true
     }
 
     /// The master leaving promotes the top stack window. Focus on the leaver goes to the window
-    /// taking its place. False if absent.
+    /// taking its place (in the deck, the next in recency). False if absent.
     @discardableResult
     public mutating func remove(_ window: WindowID) -> Bool {
         guard contains(window) else { return false }
@@ -93,6 +113,9 @@ public struct Tile: Equatable, Sendable {
             stack.remove(at: index)
             if wasFocused { focused = stack.indices.contains(index) ? stack[index] : (stack.last ?? master) }
         }
+        recency.removeAll { $0 == window }
+        if wasFocused && layout == .deck { focused = recency.first }
+        if wasFocused, let focused { bringToFront(focused) }
         resetSlots()
         if lastStack.map(stack.contains) != true { lastStack = stack.first }
         return true
@@ -106,10 +129,21 @@ public struct Tile: Equatable, Sendable {
         func swapped(_ window: WindowID?) -> WindowID? { window == old ? new : window }
         master = swapped(master)
         stack = stack.map { $0 == old ? new : $0 }
+        recency = recency.map { $0 == old ? new : $0 }
         focused = swapped(focused)
         lastStack = swapped(lastStack)
         fullScreen = swapped(fullScreen)
         return true
+    }
+
+    /// The tile's windows in `frontToBack` go first in that order, the rest keep their order after
+    /// them; the front window takes focus.
+    public mutating func orderRecency(frontToBack: [WindowID]) {
+        var seen = Set<WindowID>()
+        let listed = frontToBack.filter { contains($0) && seen.insert($0).inserted }
+        recency = listed + recency.filter { !seen.contains($0) }
+        guard let front = recency.first else { return }
+        setFocus(front)
     }
 
     // MARK: Focus, full screen
@@ -128,18 +162,23 @@ public struct Tile: Equatable, Sendable {
         fullScreen = fullScreen == focused ? nil : focused
     }
 
-    /// Focus moves to the neighbour in `direction`; nothing there, nothing happens.
+    /// Focus moves to the neighbour in `direction`; nothing there, nothing happens. In the deck,
+    /// down focuses the back window and up the one behind the front; left and right do nothing.
     public mutating func focus(_ direction: Direction, _ orientation: Orientation) {
         guard let focused else { return }
+        guard layout == .masterStack else {
+            focusInDeck(direction)
+            return
+        }
         guard let target = neighbour(of: focused, direction, orientation) else { return }
         setFocus(target)
     }
 
     // MARK: Move
 
-    /// The focused window swaps with its neighbour in `direction` and keeps focus.
+    /// The focused window swaps with its neighbour in `direction` and keeps focus. Nothing in the deck.
     public mutating func move(_ direction: Direction, _ orientation: Orientation) {
-        guard let focused, let target = neighbour(of: focused, direction, orientation) else { return }
+        guard layout == .masterStack, let focused, let target = neighbour(of: focused, direction, orientation) else { return }
         guard let a = windows.firstIndex(of: focused), let b = windows.firstIndex(of: target) else { return }
         swapSlots(a, b)
     }
@@ -147,9 +186,9 @@ public struct Tile: Equatable, Sendable {
     // MARK: Resize
 
     /// Moves the focused window's shared edge in `direction`: the ratio by `ratioStep`, or the
-    /// weights of the two windows sharing the edge by `weightStep`.
+    /// weights of the two windows sharing the edge by `weightStep`. Nothing in the deck.
     public mutating func resize(_ direction: Direction, _ orientation: Orientation, ratioStep: Double, weightStep: Double) {
-        guard let focused else { return }
+        guard layout == .masterStack, let focused else { return }
         let forward = direction == .down || direction == .right
         if direction == .left || direction == .right {
             if orientation == .landscape { moveRatio(by: forward ? ratioStep : -ratioStep) }
@@ -192,9 +231,23 @@ public struct Tile: Equatable, Sendable {
         fullScreen = nil
     }
 
+    private mutating func focusInDeck(_ direction: Direction) {
+        switch direction {
+        case .down: if let back = recency.last { setFocus(back) }
+        case .up: if recency.count > 1 { setFocus(recency[1]) }
+        case .left, .right: break
+        }
+    }
+
     private mutating func setFocus(_ window: WindowID) {
         focused = window
+        bringToFront(window)
         if stack.contains(window) { lastStack = window }
+    }
+
+    private mutating func bringToFront(_ window: WindowID) {
+        recency.removeAll { $0 == window }
+        recency.insert(window, at: 0)
     }
 
     /// Down / up: the focused window's lower edge (the bottom stack window: its top edge). In

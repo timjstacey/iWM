@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// An sRGB colour, one byte per channel.
 public struct Colour: Hashable, Sendable {
@@ -62,6 +63,10 @@ public struct Config: Equatable, Sendable {
     public var borders: BorderTheme
     /// Points between windows and at the visible frame's edges.
     public var gap: CGFloat
+    /// The layout of a Space iWM sees for the first time.
+    public var layout: LayoutKind
+    /// Points each deck window behind the front one is shifted up and left.
+    public var deckOffset: CGSize
     /// Centre a window on its display when it first floats.
     public var centreFloating: Bool
     /// Bundle IDs of the apps whose windows always float, as written in the config.
@@ -73,13 +78,15 @@ public struct Config: Equatable, Sendable {
 
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
-        centreFloating: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
+        layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
         mod1: Modifiers = .meh, mod2: Modifiers = .hyper
     ) {
         self.bindings = bindings
         self.resizeBindings = resizeBindings
         self.borders = borders
         self.gap = gap
+        self.layout = layout
+        self.deckOffset = deckOffset
         self.centreFloating = centreFloating
         self.floatingApps = floatingApps
         self.mod1 = mod1
@@ -94,8 +101,8 @@ public struct Config: Equatable, Sendable {
             Binding(chord(KeyCode.k, mod1), .focus(.up)), Binding(chord(KeyCode.l, mod1), .focus(.right)),
             Binding(chord(KeyCode.h, mod2), .move(.left)), Binding(chord(KeyCode.j, mod2), .move(.down)),
             Binding(chord(KeyCode.k, mod2), .move(.up)), Binding(chord(KeyCode.l, mod2), .move(.right)),
-            Binding(chord(KeyCode.f, mod1), .toggleFullScreen), Binding(chord(KeyCode.t, mod1), .toggleFloat),
-            Binding(chord(KeyCode.r, mod1), .toggleResizeMode),
+            Binding(chord(KeyCode.f, mod1), .toggleFullScreen), Binding(chord(KeyCode.d, mod1), .toggleLayout),
+            Binding(chord(KeyCode.t, mod1), .toggleFloat), Binding(chord(KeyCode.r, mod1), .toggleResizeMode),
         ] + (1...9).map { Binding(chord(KeyCode.digits[$0 - 1], mod2), .sendToDesktop($0)) }
         let resize = [
             Binding(chord(KeyCode.h, mod1), .resize(.left)), Binding(chord(KeyCode.j, mod1), .resize(.down)),

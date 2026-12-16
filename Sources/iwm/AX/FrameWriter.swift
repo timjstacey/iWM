@@ -143,14 +143,12 @@ private final class Epoch: @unchecked Sendable {
         epoch.bump()
     }
 
-    /// Raises the window, makes it main, sets its app frontmost and activates it; logs if the app
-    /// is not frontmost 100 ms later.
+    /// Raises the window, makes it main and activates its app; logs if the app is not frontmost
+    /// 100 ms later. No AXFrontmost on the app: that brings every window of the app forward, which
+    /// breaks the deck's order (research/21-focus).
     func focus(_ window: WindowElement, pid: Int32) {
         appQueue(pid).queue.async {
-            let errors = [
-                AXWindow.raise(window.element), AXWindow.makeMain(window.element),
-                AXWindow.setFrontmost(AXWindow.application(pid)),
-            ]
+            let errors = [AXWindow.raise(window.element), AXWindow.makeMain(window.element)]
             if let error = errors.first(where: { $0 != .success }) { log("focus error pid \(pid): AXError \(error.rawValue)") }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

@@ -22,6 +22,8 @@ public struct Workspaces: Equatable, Sendable {
     public private(set) var minimumWidths: [WindowID: CGFloat] = [:]
     /// Minimum heights by window, kept when a window leaves its tile.
     public private(set) var minimumHeights: [WindowID: CGFloat] = [:]
+    /// The layout of a tile created from now on.
+    public var defaultLayout: LayoutKind = .masterStack
 
     /// A window queued for a Space whose display has no viewport yet.
     private struct PendingWindow: Equatable, Sendable {
@@ -56,7 +58,7 @@ public struct Workspaces: Equatable, Sendable {
     public mutating func setActiveSpace(_ space: UInt64, on display: String) {
         active[display] = space
         let key = SpaceKey(display: display, space: space)
-        if tiles[key] == nil { tiles[key] = Tile() }
+        if tiles[key] == nil { tiles[key] = Tile(layout: defaultLayout) }
     }
 
     public func activeSpace(on display: String) -> UInt64? { active[display] }
@@ -86,7 +88,7 @@ public struct Workspaces: Equatable, Sendable {
         guard space(of: window) == nil else { return false }
         guard viewports[key.display] != nil else { return enqueue(window, isAppend: false, into: key) }
         dequeue(window)
-        tiles[key, default: Tile()].insert(window)
+        tiles[key, default: Tile(layout: defaultLayout)].insert(window)
         return true
     }
 
@@ -96,8 +98,13 @@ public struct Workspaces: Equatable, Sendable {
         guard space(of: window) == nil else { return false }
         guard viewports[key.display] != nil else { return enqueue(window, isAppend: true, into: key) }
         dequeue(window)
-        tiles[key, default: Tile()].append(window)
+        tiles[key, default: Tile(layout: defaultLayout)].append(window)
         return true
+    }
+
+    /// Orders every tile's deck depth by `frontToBack`; windows of other tiles in the list are ignored.
+    public mutating func orderRecency(frontToBack: [WindowID]) {
+        for key in tiles.keys { tiles[key]?.orderRecency(frontToBack: frontToBack) }
     }
 
     /// Removes the window from whichever tile holds it and returns that Space.
@@ -107,6 +114,20 @@ public struct Workspaces: Equatable, Sendable {
         guard let key = space(of: window) else { return nil }
         tiles[key]?.remove(window)
         return key
+    }
+
+    /// Removes a window that was closed or minimised. If it was the front of a deck tile on its
+    /// display's active Space, returns the window now in front, which the caller raises and focuses
+    /// (macOS may have focused something else). Nil when no focus call is due.
+    @discardableResult
+    public mutating func removeClosed(_ window: WindowID) -> WindowID? {
+        let key = space(of: window)
+        let isActiveDeckFront = key.map { key in
+            tiles[key]?.layout == .deck && tiles[key]?.focused == window && active[key.display] == key.space
+        } ?? false
+        remove(window)
+        guard isActiveDeckFront, let key else { return nil }
+        return tiles[key]?.focused
     }
 
     /// `new` takes `old`'s place in whichever tile holds `old` and the Space is returned. Nil (no
@@ -145,7 +166,8 @@ public struct Workspaces: Equatable, Sendable {
     /// past a minimum learned later are walked back at once; if no frame moves at all (a limit, a
     /// minimum), the tile is restored, so nothing builds up.
     public mutating func resize(_ direction: Direction, on display: String) {
-        guard let (key, viewport) = activeKey(on: display), let tile = tiles[key] else { return }
+        guard let (key, viewport) = activeKey(on: display), let tile = tiles[key], tile.layout == .masterStack
+        else { return }
         guard let before = layout(on: display) else { return }
         for _ in 0..<Self.maxHiddenSteps {
             guard let current = tiles[key], let steps = Self.steps(for: current, in: viewport) else { break }
@@ -237,6 +259,7 @@ public struct Workspaces: Equatable, Sendable {
     private mutating func dropResize(
         _ window: WindowID, _ edges: Edges, to new: CGRect, in key: SpaceKey, _ tile: Tile, _ viewport: Viewport
     ) -> DropResult {
+        guard tile.layout == .masterStack else { return .snapBack }
         guard let before = layout(on: key.display) else { return .unchanged }
         let resize = EdgeResize(tile: tile, viewport: viewport, frames: before.frames, minimumWidths: minimumWidths,
                                 minimumHeights: minimumHeights)
@@ -258,6 +281,15 @@ public struct Workspaces: Equatable, Sendable {
     public mutating func toggleFullScreen(on display: String) {
         guard let (key, _) = activeKey(on: display) else { return }
         tiles[key]?.toggleFullScreen()
+    }
+
+    /// Switches the display's active tile between master/stack and the deck. Into the deck, that
+    /// tile's depth order is first set from `frontToBack`; out of it, the order is ignored.
+    public mutating func toggleLayout(on display: String, frontToBack: [WindowID] = []) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.toggleLayout()
+        guard tiles[key]?.layout == .deck, !frontToBack.isEmpty else { return }
+        tiles[key]?.orderRecency(frontToBack: frontToBack)
     }
 
     /// Drops the Space's tile and returns its windows (master, then stack), for re-insertion.

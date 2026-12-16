@@ -133,6 +133,7 @@ import IWMCore
         isStarted = true
         defer { if wantsPause { pause() } }
         buffer = Self.adoptionBuffer
+        workspaces.defaultLayout = config.layout
         readDisplays()
         let names = displays.map { "\($0.uuid) \($0.viewport.frame)" }.joined(separator: "; ")
         log("controller started: \(names)")
@@ -293,7 +294,7 @@ import IWMCore
         guard isStarted else { return }
         writer.cancelAll()
         isDisplayChangeOpen = true
-        if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap), displays) { sawDisplaySetChange = true }
+        if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset), displays) { sawDisplaySetChange = true }
         if resizeMode.exit() { resizeModeChanged("display change") }
         updateBorders()
     }
@@ -351,6 +352,7 @@ import IWMCore
         case .resize(let direction) where !resizeMode.isOn: moveFocus { workspaces.focus(direction, on: $0) }
         case .focus(let direction): moveFocus { workspaces.focus(direction, on: $0) }
         case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
+        case .toggleLayout: changeTile { workspaces.toggleLayout(on: $0, frontToBack: managedFrontToBack()) }
         case .resize(let direction): resize(direction)
         case .exitResizeMode: if resizeMode.exit() { resizeModeChanged("escape") }
         case .toggleFullScreen, .toggleFloat, .toggleResizeMode, .sendToDesktop: runWithFrontWindow(action)
@@ -383,7 +385,7 @@ import IWMCore
         case .toggleFloat: toggleFloat(front)
         case .toggleResizeMode: toggleResizeMode(front)
         case .sendToDesktop(let number): sendToDesktop(number, front)
-        case .focus, .move, .resize, .exitResizeMode: break
+        case .focus, .move, .resize, .toggleLayout, .exitResizeMode: break
         }
     }
 
@@ -399,14 +401,17 @@ import IWMCore
         if resizeMode.exit() { resizeModeChanged(reason) }
     }
 
-    /// Takes a new config: the borders are recoloured (and rebuilt if the width changed), and a new gap
-    /// lays every active tile out again. While paused or during a display change the gap waits: resume
-    /// and `displaysChanged` read the displays with it.
+    /// Takes a new config: the borders are recoloured (and rebuilt if the width changed), the layout
+    /// of new Spaces is the new default, and a new gap or deck offset lays every active tile out
+    /// again. While paused or during a display change they wait: resume and `displaysChanged` read
+    /// the displays with them.
     func apply(_ new: Config) {
-        let oldGap = config.gap
+        let oldGap = config.gap, oldOffset = config.deckOffset
         config = new
+        workspaces.defaultLayout = new.layout
         updateBorders()
-        guard isStarted, !isPaused, !isDisplayChangeOpen, new.gap != oldGap else { return }
+        guard isStarted, !isPaused, !isDisplayChangeOpen, new.gap != oldGap || new.deckOffset != oldOffset
+        else { return }
         readDisplays()
         // Buffered intents (adoption, or just after Resume) keep their quiet window; that flush writes
         // the new layout. With nothing buffered and adopted, write now.
@@ -438,6 +443,12 @@ import IWMCore
         log("controller paused")
     }
 
+    /// An empty model whose new tiles take the configured layout.
+    private func newWorkspaces() {
+        workspaces = Workspaces()
+        workspaces.defaultLayout = config.layout
+    }
+
     /// Starts again from nothing: the Registry's placements are adopted as at launch.
     func resume() {
         guard isStarted, isPaused else { return }
@@ -447,7 +458,7 @@ import IWMCore
         awaitingWrite.removeAll()
         landed.removeAll()
         dragHidden.removeAll()
-        workspaces = Workspaces()
+        newWorkspaces()
         written.removeAll()
         readDisplays()
         buffer = Self.adoptionBuffer
@@ -535,7 +546,7 @@ import IWMCore
         let spaceChanges = isAdopted && displayChange == nil ? Self.activeSpaceChanges(in: intents) : []
         let isAdopting = !isAdopted && intents.contains { if case .insert = $0 { return true } else { return false } }
         if isAdopting { intents = adoptionOrdered(intents) }
-        workspaces.apply(intents)
+        let closeFocus = applyClosing(intents, isPlain: isAdopting || displayChange != nil)
         if isAdopting { adopt() }
         if let wid = pendingFocus {
             pendingFocus = nil
@@ -547,6 +558,7 @@ import IWMCore
         exitResizeModeIfWindowLeft()
         let ops = write()
         finishDrops(drops)
+        if let closeFocus { focusWindow(closeFocus) }
         writeCentres()
         if let displayChange { log("display change: \(displayChange.isChanged ? "changed" : "unchanged") \(displays.map(\.uuid)), \(ops) ops") }
         if !batch.isEmpty { log("flush: \(batch.count) buffered -> \(intents.count) intents, \(ops) ops \(intents)") }
@@ -557,6 +569,23 @@ import IWMCore
         for action in held { run(action) }
         updateBorders()
         focusAfterSpaceSwitch(spaceChanges)
+    }
+
+    /// Applies the intents. A removal of a window that is closed or minimised (gone from the registry,
+    /// or minimised) returns the deck window to focus once written, if it was the front of its tile.
+    /// `isPlain` applies them all as they are (adoption and display changes are not closes).
+    private func applyClosing(_ intents: [LayoutIntent], isPlain: Bool) -> WindowID? {
+        guard !isPlain else { workspaces.apply(intents); return nil }
+        var focus: WindowID?
+        for intent in intents {
+            guard case .remove(let wid) = intent, isClosed(wid) else { workspaces.apply([intent]); continue }
+            focus = workspaces.removeClosed(wid) ?? focus
+        }
+        return focus
+    }
+
+    private func isClosed(_ wid: WindowID) -> Bool {
+        tracker.registry.windows[wid]?.isMinimised ?? true
     }
 
     /// A queued window has no tile, so a buffered remove of it would net to nothing: dequeue it here.
@@ -640,16 +669,17 @@ import IWMCore
         isAdopted = true
         buffer.quiet = Self.quiet
         buffer.cap = Self.cap
-        let front = frontmostManaged()
-        if let front { workspaces.focus(front) }
+        let ordered = managedFrontToBack()
+        workspaces.orderRecency(frontToBack: ordered)
+        let front = ordered.first
         log("adopted \(pids.count) windows, focus \(front.map { String($0.raw) } ?? "-")")
     }
 
-    /// The front-most window (WindowServer lists on-screen windows front to back) that is in a tile.
-    private func frontmostManaged() -> WindowID? {
+    /// The on-screen windows that are in a tile, front to back (WindowServer's order).
+    private func managedFrontToBack() -> [WindowID] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { ($0[kCGWindowNumber as String] as? UInt32).map { WindowID($0) } }
-            .first { workspaces.space(of: $0) != nil }
+            .filter { workspaces.space(of: $0) != nil }
     }
 
     // MARK: Hotkeys
@@ -889,7 +919,7 @@ import IWMCore
     // MARK: Writing
 
     private func readDisplays() {
-        displays = DisplayInfo.current(gap: config.gap)
+        displays = DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset)
         for display in displays { workspaces.setViewport(display.viewport, for: display.uuid) }
     }
 
@@ -1401,6 +1431,12 @@ import IWMCore
 
     // MARK: Dump
 
+    /// `master-stack`, or `deck` with its windows front to back.
+    private func layoutLine(of tile: Tile) -> String {
+        guard tile.layout == .deck else { return "master-stack" }
+        return "deck, front to back: " + tile.recency.map { String($0.raw) }.joined(separator: " ")
+    }
+
     private func tileLines(key: SpaceKey) -> [String] {
         guard let tile = workspaces.tile(key) else { return [] }
         func describe(_ wid: WindowID) -> String {
@@ -1413,7 +1449,7 @@ import IWMCore
             return text
         }
         let ratio = tile.ratio.formatted(.number.precision(.fractionLength(0...2)))
-        return ["    master: " + (tile.master.map(describe) ?? "-"), "    ratio \(ratio)"]
+        return ["    layout: " + layoutLine(of: tile), "    master: " + (tile.master.map(describe) ?? "-"), "    ratio \(ratio)"]
             + tile.stack.map { "    stack: " + describe($0) }
     }
 }

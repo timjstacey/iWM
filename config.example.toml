@@ -21,7 +21,7 @@
 #   focus-left   focus-down   focus-up   focus-right
 #   move-left    move-down    move-up    move-right
 #   resize-left  resize-down  resize-up  resize-right
-#   toggle-fullscreen   toggle-float   toggle-resize-mode   exit-resize-mode
+#   toggle-fullscreen   toggle-layout   toggle-float   toggle-resize-mode   exit-resize-mode
 #   send-to-desktop-1 to send-to-desktop-9   (send the focused window to Desktop N)
 
 # The two modifier sets the default bindings use, written as modifier names joined by "+" with no
@@ -33,6 +33,11 @@ mod2 = "hyper"
 
 # Points between windows and at the edges of the visible frame, 0 to 64.
 gap = 10
+
+# Layout for a Space iWM sees for the first time: "master-stack" or "deck". The deck layers every
+# window on top of the others, the focused one in front. toggle-layout switches the active Space of
+# the display under the focused window, while iWM runs. "Reload config" changes new Spaces only.
+layout = "master-stack"
 
 # Centre a window on its display when it first floats: apps on the floating list, windows with no
 # zoom button, windows that refuse a resize, windows assigned to All Desktops, and windows floated
@@ -54,6 +59,13 @@ active = "#fab387"      # the focused window (Mocha peach)
 inactive = "#181825"    # every other window (Mocha mantle)
 resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
 
+[deck]
+# Points each window behind the front one is shifted up and left, 0 to 64. 0 stacks the windows
+# exactly on top of each other; more shows each window's title bar. The shift stops growing once the
+# deck's offsets reach a quarter of the screen. "Reload config" lays every deck out again.
+offset-x = 0
+offset-y = 0
+
 [bindings]
 "mod1+h" = "focus-left"
 "mod1+j" = "focus-down"
@@ -64,6 +76,7 @@ resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
 "mod2+k" = "move-up"
 "mod2+l" = "move-right"
 "mod1+f" = "toggle-fullscreen"
+"mod1+d" = "toggle-layout"
 "mod1+t" = "toggle-float"
 "mod1+r" = "toggle-resize-mode"
 "mod2+1" = "send-to-desktop-1"
