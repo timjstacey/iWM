@@ -74,6 +74,14 @@ public struct Registry: Equatable, Sendable {
         self.admission = admission
     }
 
+    /// Whether a window of the front app is known while the focus is nil or on another app's window: the
+    /// app's own focused window may not have changed, so AX will not report it and it must be read.
+    public func needsFocusRead(_ wid: WindowID) -> Bool {
+        guard let pid = windows[wid]?.pid, pid == frontApp else { return false }
+        guard let focused else { return true }
+        return windows[focused]?.pid != pid
+    }
+
     /// The display and Space for a Space ID, if the topology has it.
     public func spaceKey(for space: UInt64) -> SpaceKey? {
         displays.first { $0.spaces.contains(space) }.map { SpaceKey(display: $0.display, space: space) }
