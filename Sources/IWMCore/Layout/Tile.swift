@@ -183,6 +183,17 @@ public struct Tile: Equatable, Sendable {
         swapSlots(a, b)
     }
 
+    /// `window` and `other` swap slots and `window` takes focus; sizes stay with the slots. False,
+    /// tile untouched, in the deck or if either is not in the tile, or they are the same window.
+    @discardableResult
+    public mutating func swap(_ window: WindowID, with other: WindowID) -> Bool {
+        guard layout == .masterStack, window != other,
+              let a = windows.firstIndex(of: window), let b = windows.firstIndex(of: other) else { return false }
+        swapSlots(a, b)
+        setFocus(window)
+        return true
+    }
+
     // MARK: Resize
 
     /// Moves the focused window's shared edge in `direction`: the ratio by `ratioStep`, or the
