@@ -24,6 +24,7 @@ public enum WindowEvent: Equatable, Sendable {
     case appActivated(pid: Int32)
     case appHidden(pid: Int32)
     case appShown(pid: Int32)
+    case floatingAppsChanged(Set<String>)                   // the config's floating-apps list changed
     // Spaces and displays
     case spacesRead([DisplaySpaces])                        // SLSCopyManagedDisplaySpaces
     case activeSpaceChanged(display: String, space: UInt64) // SkyLight 1329 with flag 1

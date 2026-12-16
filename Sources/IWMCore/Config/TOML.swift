@@ -6,13 +6,24 @@ public enum TOMLValue: Equatable, Sendable {
     case integer(Int)
     case float(Double)
     case boolean(Bool)
+    /// Strings only.
+    case array([TOMLValue])
 }
 
-/// One `key = value` line.
+/// One `key = value` entry. `line` is its first line.
 public struct TOMLEntry: Equatable, Sendable {
     public let key: String
     public let value: TOMLValue
     public let line: Int
+    /// For an array, the line of each element.
+    public let elementLines: [Int]
+
+    init(key: String, value: TOMLValue, line: Int, elementLines: [Int] = []) {
+        self.key = key
+        self.value = value
+        self.line = line
+        self.elementLines = elementLines
+    }
 }
 
 /// A `[table]` header and the entries under it, in file order.
@@ -30,7 +41,7 @@ public struct TOMLDocument: Equatable, Sendable {
 
 /// Valid TOML that the subset does not read.
 public enum TOMLFeature: Hashable, Sendable {
-    case array, inlineTable, arrayOfTables, dottedKey, multilineString, datetime, specialFloat, radixInteger
+    case inlineTable, arrayOfTables, dottedKey, multilineString, datetime, specialFloat, radixInteger
 }
 
 /// The first error of a parse, with its 1-based line.
@@ -42,6 +53,10 @@ public struct TOMLError: Error, Equatable, Sendable {
         /// Not a string, number or boolean.
         case invalidValue
         case unterminatedString
+        /// No closing `]`.
+        case unterminatedArray
+        /// A non-string element, a nested array, or a missing or doubled comma.
+        case invalidArray
         case invalidEscape
         /// Anything but a comment after a value or header.
         case trailingContent
@@ -57,25 +72,33 @@ public struct TOMLError: Error, Equatable, Sendable {
 }
 
 /// A small line-based reader for the TOML subset the config file uses: comments, one level of
-/// `[table]`, `key = value` with string, integer, float and boolean values.
+/// `[table]`, `key = value` with string, integer, float and boolean values, and arrays of strings.
 public enum TOML {
     public static func parse(_ text: String) -> Result<TOMLDocument, TOMLError> {
         var document = TOMLDocument()
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        for (index, line) in lines.enumerated() {
+        var index = 0
+        while index < lines.count {
             do {
-                var scanner = LineScanner(Array(line))
-                try read(&scanner, line: index + 1, into: &document)
+                var scanner = LineScanner(Array(lines[index]))
+                try read(&scanner, lines: lines, index: &index, into: &document)
+            } catch let error as TOMLError {
+                return .failure(error)
             } catch let kind as TOMLError.Kind {
                 return .failure(TOMLError(line: index + 1, kind: kind))
             } catch {
                 return .failure(TOMLError(line: index + 1, kind: .invalidValue))
             }
+            index += 1
         }
         return .success(document)
     }
 
-    private static func read(_ scanner: inout LineScanner, line: Int, into document: inout TOMLDocument) throws {
+    /// Reads the entry or header that starts on line `index`; a multi-line array leaves `index` on its last line.
+    private static func read(
+        _ scanner: inout LineScanner, lines: [Substring], index: inout Int, into document: inout TOMLDocument
+    ) throws {
+        let line = index + 1
         scanner.skipSpaces()
         guard let first = scanner.peek, first != "#" else { return }
         if first == "[" {
@@ -85,7 +108,7 @@ public enum TOML {
             return
         }
         let key = try scanner.key()
-        let entry = TOMLEntry(key: key, value: try scanner.keyedValue(), line: line)
+        let entry = try entry(key: key, line: line, scanner: &scanner, lines: lines, index: &index)
         guard let last = document.tables.indices.last else {
             try append(entry, to: &document.root)
             return
@@ -93,8 +116,53 @@ public enum TOML {
         try append(entry, to: &document.tables[last].entries)
     }
 
+    private static func entry(
+        key: String, line: Int, scanner: inout LineScanner, lines: [Substring], index: inout Int
+    ) throws -> TOMLEntry {
+        guard try scanner.valueStart() == "[" else {
+            return TOMLEntry(key: key, value: try scanner.value(), line: line)
+        }
+        let array = try readArray(&scanner, lines: lines, index: &index)
+        return TOMLEntry(key: key, value: .array(array.elements), line: line, elementLines: array.lines)
+    }
+
+    /// The elements of the array that opens at the scanner, which may run over several lines.
+    private static func readArray(
+        _ scanner: inout LineScanner, lines: [Substring], index: inout Int
+    ) throws -> (elements: [TOMLValue], lines: [Int]) {
+        let startLine = index + 1
+        var found: (elements: [TOMLValue], lines: [Int]) = ([], [])
+        var needsComma = false
+        scanner.skipOne()
+        while true {
+            scanner.skipSpaces()
+            guard scanner.peek != nil, scanner.peek != "#" else {
+                index += 1
+                guard index < lines.count else { throw TOMLError(line: startLine, kind: .unterminatedArray) }
+                scanner = LineScanner(Array(lines[index]))
+                continue
+            }
+            do {
+                switch try scanner.arrayItem(needsComma: needsComma) {
+                case .comma: needsComma = false
+                case .element(let value):
+                    found.elements.append(value)
+                    found.lines.append(index + 1)
+                    needsComma = true
+                case .close:
+                    try scanner.finish()
+                    return found
+                }
+            } catch let kind as TOMLError.Kind {
+                throw TOMLError(line: index + 1, kind: kind)
+            }
+        }
+    }
+
     private static func append(_ entry: TOMLEntry, to entries: inout [TOMLEntry]) throws {
-        guard !entries.contains(where: { $0.key == entry.key }) else { throw TOMLError.Kind.duplicateKey(entry.key) }
+        guard !entries.contains(where: { $0.key == entry.key }) else {
+            throw TOMLError(line: entry.line, kind: .duplicateKey(entry.key))
+        }
         entries.append(entry)
     }
 }
@@ -116,8 +184,10 @@ private struct LineScanner {
         while let character = peek, character == " " || character == "\t" { index += 1 }
     }
 
+    mutating func skipOne() { index += 1 }
+
     /// Nothing but a comment may follow.
-    private mutating func finish() throws {
+    mutating func finish() throws {
         skipSpaces()
         guard let character = peek, character != "#" else { return }
         throw TOMLError.Kind.trailingContent
@@ -160,15 +230,40 @@ private struct LineScanner {
 
     // MARK: Values
 
-    /// `= value`, then the end of the line.
-    mutating func keyedValue() throws -> TOMLValue {
+    /// `=`, then the first character of the value.
+    mutating func valueStart() throws -> Character {
         guard peek == "=" else { throw TOMLError.Kind.expectedEquals }
         index += 1
         skipSpaces()
         guard let first = peek, first != "#" else { throw TOMLError.Kind.expectedValue }
-        let value = try value(startingWith: first)
+        return first
+    }
+
+    /// A scalar value, then the end of the line.
+    mutating func value() throws -> TOMLValue {
+        let value = try value(startingWith: characters[index])
         try finish()
         return value
+    }
+
+    enum ArrayItem { case element(TOMLValue), comma, close }
+
+    /// The next token inside an array: a string, a comma or the closing bracket.
+    mutating func arrayItem(needsComma: Bool) throws -> ArrayItem {
+        let first = characters[index]
+        if first == "]" {
+            index += 1
+            return .close
+        }
+        if first == "," {
+            guard needsComma else { throw TOMLError.Kind.invalidArray }
+            index += 1
+            return .comma
+        }
+        guard !needsComma else { throw TOMLError.Kind.invalidArray }
+        if first == "{" { throw TOMLError.Kind.unsupported(.inlineTable) }
+        guard first == "\"" || first == "'" else { throw TOMLError.Kind.invalidArray }
+        return .element(try value(startingWith: first))
     }
 
     private mutating func value(startingWith first: Character) throws -> TOMLValue {
@@ -176,7 +271,6 @@ private struct LineScanner {
             if peek(at: 1) == first, peek(at: 2) == first { throw TOMLError.Kind.unsupported(.multilineString) }
             return .string(try quoted())
         }
-        if first == "[" { throw TOMLError.Kind.unsupported(.array) }
         if first == "{" { throw TOMLError.Kind.unsupported(.inlineTable) }
         let start = index
         while let character = peek, character != " ", character != "\t", character != "#" { index += 1 }

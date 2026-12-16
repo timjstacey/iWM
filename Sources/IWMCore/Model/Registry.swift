@@ -114,6 +114,7 @@ public struct Registry: Equatable, Sendable {
         case .appActivated(let pid): frontApp = pid
         case .appHidden(let pid): apps[pid]?.isHidden = true
         case .appShown(let pid): apps[pid]?.isHidden = false
+        case .floatingAppsChanged(let bundleIDs): floatingAppsChanged(bundleIDs)
         case .spacesRead(let topology): displays = topology
         case .activeSpaceChanged(let display, let space): activeSpaceChanged(display: display, space: space)
         case .transitionBegan, .transitionEnded, .displayReconfigurationBegan, .displayReconfigurationEnded: break
@@ -210,6 +211,29 @@ public struct Registry: Equatable, Sendable {
         for window in windows.values where window.pid == pid { remove(window.id) }
         apps[pid] = nil
         if frontApp == pid { frontApp = nil }
+    }
+
+    /// Newly listed apps' windows float; a removed app's windows go back to the admission checks.
+    /// Resize-refused windows float for good, and the user-float flag is not touched.
+    private mutating func floatingAppsChanged(_ bundleIDs: Set<String>) {
+        admission.floatingApps = bundleIDs
+        for record in windows.values where !record.isResizeRefused {
+            guard let facts = record.facts else { continue }
+            let app = apps[record.pid]
+            if admission.isFloatingApp(app?.bundleID) {
+                windows[record.id]?.decision = .float(.appException)
+                continue
+            }
+            if record.decision == .float(.appException) {
+                redecide(record.id)
+            }
+        }
+    }
+
+    /// True when the window floats as an app exception but its app is no longer listed, so it awaits a stable read.
+    public func isUnlistedAppException(_ wid: WindowID) -> Bool {
+        guard let record = windows[wid], record.decision == .float(.appException) else { return false }
+        return !admission.isFloatingApp(apps[record.pid]?.bundleID)
     }
 
     private mutating func activeSpaceChanged(display: String, space: UInt64) {
@@ -359,12 +383,21 @@ public struct Registry: Equatable, Sendable {
 
     private func windowLine(_ record: WindowRecord) -> String {
         let app = apps[record.pid]
-        let label = app?.name ?? app?.bundleID ?? "pid \(record.pid)"
-        var line = "    \(record.id.raw) \(label) \(decisionText(record.decision, isUserFloated: record.isUserFloated))"
+        var line = "    \(record.id.raw) \(appLabel(app, pid: record.pid)) \(decisionText(record.decision, isUserFloated: record.isUserFloated))"
         if record.isMinimised { line += " minimised" }
         if record.isTabHidden { line += " hidden tab" }
         if record.isCarried { line += " carried" }
         return line + " \"\(record.title ?? "")\""
+    }
+
+    /// `Name (bundle.id)`, the name alone, the ID alone, or `pid N`.
+    private func appLabel(_ app: AppRecord?, pid: Int32) -> String {
+        switch (app?.name, app?.bundleID) {
+        case (let name?, let bundleID?): return "\(name) (\(bundleID))"
+        case (let name?, nil): return name
+        case (nil, let bundleID?): return bundleID
+        case (nil, nil): return "pid \(pid)"
+        }
     }
 
     private func decisionText(_ decision: Admission.Decision?, isUserFloated: Bool) -> String {

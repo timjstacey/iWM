@@ -697,18 +697,32 @@ private let minimisedDialog = WindowFacts(subrole: "AXDialog", isMinimised: true
         let expected = """
             laptop
               Space 1 (1) active
-                10 Finder managed "Docs"
+                10 Finder (com.apple.finder) managed "Docs"
                 11 com.example.app floating (subrole AXDialog) minimised "Prefs"
               Space 2 (83) full screen
                 12 pid 300 undescribed ""
             10C63F6F-E513-6225-0857-D6964E3302DB
               Space 1 (72)
               Space 2 (68) active
-                13 Finder managed carried "Moving"
+                13 Finder (com.apple.finder) managed carried "Moving"
             Unknown Space
-                14 Finder managed ""
+                14 Finder (com.apple.finder) managed ""
             """
         #expect(dumpRegistry().dump(displayNames: [laptopUUID: "laptop"]) == expected)
+    }
+
+    @Test func dumpShowsAnAppWithoutAnIDByNameOnly() {
+        var r = registry(topology: [initialTopology[0]])
+        _ = r.apply(.appLaunched(pid: 100, bundleID: nil, name: "Plain"))
+        addWindow(&r, 10)
+        #expect(r.dump().split(separator: "\n")[2] == Substring("    10 Plain managed \"\""))
+    }
+
+    @Test func dumpShowsAnAppWithoutANameByIDOnly() {
+        var r = registry(topology: [initialTopology[0]])
+        _ = r.apply(.appLaunched(pid: 100, bundleID: "com.x.y", name: nil))
+        addWindow(&r, 10)
+        #expect(r.dump().split(separator: "\n")[2] == Substring("    10 com.x.y managed \"\""))
     }
 
     @Test func dumpHasNoUnknownSectionWhenEveryWindowResolves() {

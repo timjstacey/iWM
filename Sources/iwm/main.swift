@@ -1,14 +1,20 @@
 import AppKit
 import ApplicationServices
+import IWMCore
 
 setvbuf(stdout, nil, _IOLBF, 0)
-LogFile.startIfDetached()
 
 let arguments = CommandLine.arguments.dropFirst()
 if arguments.contains("--print-trust") {
     print("axTrusted=\(AXIsProcessTrusted())")
     exit(0)
 }
+if arguments.contains("--list-apps") {
+    let apps = NSWorkspace.shared.runningApplications.filter { arguments.contains("--all") || $0.activationPolicy == .regular }
+    for line in AppList.lines(apps.map { AppListEntry(bundleID: $0.bundleIdentifier, name: $0.localizedName) }) { print(line) }
+    exit(0)
+}
+LogFile.startIfDetached()
 
 // SIGTERM quits through NSApp.terminate, so applicationWillTerminate runs. The source runs off the
 // main queue, so a hung main thread still exits: after 5 s exit(0) (iwm_quit in the scripts waits 10 s).

@@ -44,8 +44,27 @@ private func pairs(_ table: TOMLTable) -> [String] {
         #expect(config == Config.default)
     }
 
-    @Test func theExampleSetsTheModsTheGapAndCentringAtTheRoot() throws {
-        #expect(try exampleDocument().root.map(\.key).sorted() == ["centre-floating", "gap", "mod1", "mod2"])
+    @Test func theExampleSetsTheModsTheGapCentringAndTheFloatingAppsAtTheRoot() throws {
+        #expect(try exampleDocument().root.map(\.key).sorted() == ["centre-floating", "floating-apps", "gap", "mod1", "mod2"])
+    }
+
+    @Test func theExampleListsTheDefaultFloatingApps() throws {
+        let entry = try #require(try exampleDocument().root.first { $0.key == "floating-apps" })
+        guard case .array(let elements) = entry.value else {
+            Issue.record("floating-apps is not an array")
+            return
+        }
+        let ids = elements.compactMap { element -> String? in
+            guard case .string(let id) = element else { return nil }
+            return id
+        }
+        #expect(Set(ids) == Admission.knownFloatingApps)
+        #expect(ids.count == Admission.knownFloatingApps.count)
+    }
+
+    @Test func theExampleTellsHowToFindAnAppID() throws {
+        #expect(try exampleText().contains("# To find an app's ID, run /Applications/iWM.app/Contents/MacOS/iwm --list-apps"))
+        #expect(try exampleText().contains(#"# or osascript -e 'id of app "Calculator"'."#))
     }
 
     @Test func theExampleSetsTheModsToMehAndHyper() throws {

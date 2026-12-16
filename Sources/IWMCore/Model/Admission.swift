@@ -23,17 +23,28 @@ public struct Admission: Equatable, Sendable {
 
     /// Apps whose windows always float, by bundle ID: apps that turned out to misbehave when tiled.
     /// System Settings keeps a fixed width and does not take a stack slot (user decision 2026-12-14).
-    public static let knownFloatingApps: Set<String> = ["com.apple.systempreferences"]
+    /// Calculator has a fixed size (issue 14).
+    public static let knownFloatingApps: Set<String> = ["com.apple.systempreferences", "com.apple.calculator"]
 
-    public var floatingApps: Set<String>
+    /// Matched ignoring case.
+    public var floatingApps: Set<String> {
+        didSet { lowercased = Set(floatingApps.map { $0.lowercased() }) }
+    }
+    private var lowercased: Set<String>
 
     public init(floatingApps: Set<String> = Admission.knownFloatingApps) {
         self.floatingApps = floatingApps
+        lowercased = Set(floatingApps.map { $0.lowercased() })
+    }
+
+    public func isFloatingApp(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return lowercased.contains(bundleID.lowercased())
     }
 
     /// The first failing check gives the reason. Full screen and minimised are states, not classes.
     public func decide(_ facts: WindowFacts, bundleID: String?) -> Decision {
-        if let bundleID, floatingApps.contains(bundleID) { return .float(.appException) }
+        if isFloatingApp(bundleID) { return .float(.appException) }
         if facts.role != "AXWindow" { return .float(.notAWindow(role: facts.role)) }
         if facts.isOnAllSpaces { return .float(.allSpaces) }
         if facts.subrole != "AXStandardWindow" { return .float(.subrole(facts.subrole)) }

@@ -144,7 +144,7 @@ import IWMCore
         case .appTerminated(let pid): terminate(pid)
         case .appActivated(let pid): if isKnownOrLaunched(pid) { activated(pid) } else { unobservedActivated() }
         case .appHidden(let pid): feed(.appHidden(pid: pid))
-        case .appShown(let pid): if isKnownOrLaunched(pid) { feed(.appShown(pid: pid)) }
+        case .appShown(let pid): if isKnownOrLaunched(pid) { appShown(pid) }
         case .observerReady(let pid): observerReady(pid)
         case .activeSpaceDidChange:
             refreshTopology()
@@ -199,12 +199,24 @@ import IWMCore
         case .resized: feed(.resized(wid, frame: AXWindow.frame(element)))
         case .title: debounceTitle(wid)
         case .minimised: feed(.minimised(wid))
-        case .restored: feed(.restored(wid))
+        case .restored:
+            feed(.restored(wid))
+            redescribeIfUnlisted(wid)
         case .destroyed: break
         }
     }
 
     // MARK: Apps
+
+    private func appShown(_ pid: Int32) {
+        feed(.appShown(pid: pid))
+        for (wid, tracked) in windows where tracked.pid == pid { redescribeIfUnlisted(wid) }
+    }
+
+    /// A de-listed app's window keeps floating while unstable; a fresh stable read re-decides it.
+    private func redescribeIfUnlisted(_ wid: WindowID) {
+        if registry.isUnlistedAppException(wid) { describe(wid) }
+    }
 
     private func launchAndObserve(_ app: NSRunningApplication) {
         launch(app)
@@ -510,6 +522,11 @@ import IWMCore
     }
 
     // MARK: Events
+
+    /// Applies the config's floating-apps list to the windows already known and to those that follow.
+    func setFloatingApps(_ bundleIDs: Set<String>) {
+        feed(.floatingAppsChanged(bundleIDs))
+    }
 
     private func feed(_ event: WindowEvent) {
         settle.record(event, at: ProcessInfo.processInfo.systemUptime)
