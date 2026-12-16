@@ -274,15 +274,37 @@ public struct Workspaces: Equatable, Sendable {
     ) -> DropResult {
         guard tile.layout == .masterStack else { return .snapBack }
         guard let before = layout(on: key.display) else { return .unchanged }
-        let resize = EdgeResize(tile: tile, viewport: viewport, frames: before.frames, minimumWidths: minimumWidths,
-                                minimumHeights: minimumHeights)
-        guard let resized = resize.resized(window, edges: edges, to: new) else { return .snapBack }
+        guard let resized = resizedTile(window, edges, to: new, tile, viewport, before: before) else { return .snapBack }
         tiles[key] = resized
         guard let after = layout(on: key.display), !Self.sameFrames(before, after) else {
             tiles[key] = tile
             return .snapBack
         }
         return .resized
+    }
+
+    /// The tile after the edge drag of `window` to `new`, held to the learned minimums; nil if no
+    /// shared edge moved. `before` is the tile's solved layout before the drag.
+    private func resizedTile(
+        _ window: WindowID, _ edges: Edges, to new: CGRect, _ tile: Tile, _ viewport: Viewport, before: Layout
+    ) -> Tile? {
+        EdgeResize(tile: tile, viewport: viewport, frames: before.frames, minimumWidths: minimumWidths,
+                   minimumHeights: minimumHeights).resized(window, edges: edges, to: new)
+    }
+
+    /// The display's layout as `drop` would leave it for the same drag of `window` from `old` to
+    /// `new`, with the tiles untouched. Nil for anything but an edge drag of a master/stack tile on
+    /// its display's active Space, and when the layout would not change.
+    public func previewDrop(_ window: WindowID, from old: CGRect, to new: CGRect) -> Layout? {
+        guard let key = space(of: window), let (active, viewport) = activeKey(on: key.display), active == key,
+              let tile = tiles[key], tile.layout == .masterStack,
+              case .resize(let edges) = EdgeDrag.classify(old: old, new: new), !isMove(edges, to: new, from: key),
+              let before = layout(on: key.display),
+              let resized = resizedTile(window, edges, to: new, tile, viewport, before: before)
+        else { return nil }
+        let after = Solver.solve(resized, in: viewport, orientation: viewport.orientation, minimumWidths: minimumWidths,
+                                 minimumHeights: minimumHeights)
+        return Self.sameFrames(before, after) ? nil : after
     }
 
     /// The windows of the active tile of every display with a viewport.

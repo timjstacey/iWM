@@ -69,6 +69,8 @@ public struct Config: Equatable, Sendable {
     public var deckOffset: CGSize
     /// Centre a window on its display when it first floats.
     public var centreFloating: Bool
+    /// Neighbouring windows follow a shared edge while the user drags it.
+    public var liveResize: Bool
     /// Bundle IDs of the apps whose windows always float, as written in the config.
     public var floatingApps: Set<String>
     /// The modifiers behind the `mod1` chord name and the default focus, resize and Space chords.
@@ -78,7 +80,7 @@ public struct Config: Equatable, Sendable {
 
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
-        layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
+        layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, liveResize: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
         mod1: Modifiers = .meh, mod2: Modifiers = .hyper
     ) {
         self.bindings = bindings
@@ -88,6 +90,7 @@ public struct Config: Equatable, Sendable {
         self.layout = layout
         self.deckOffset = deckOffset
         self.centreFloating = centreFloating
+        self.liveResize = liveResize
         self.floatingApps = floatingApps
         self.mod1 = mod1
         self.mod2 = mod2

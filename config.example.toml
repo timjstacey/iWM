@@ -44,6 +44,10 @@ layout = "master-stack"
 # with the float key. false leaves them where the app puts them.
 centre-floating = true
 
+# While you drag the shared edge of a tiled window, the windows beside it follow the edge, so the
+# layout stays tiled; the drop still sets the final size. false moves the windows only when you let go.
+live-resize = true
+
 # Bundle IDs of apps whose windows always float. This list replaces the built-in one, so keep
 # the default entries you still want; an empty list floats no app. IDs ignore case, and an ID for an
 # app that is not installed does no harm. "Reload config" applies the list to windows already open.

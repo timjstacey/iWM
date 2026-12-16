@@ -44,8 +44,8 @@ private func pairs(_ table: TOMLTable) -> [String] {
         #expect(config == Config.default)
     }
 
-    @Test func theExampleSetsTheModsTheGapCentringAndTheFloatingAppsAtTheRoot() throws {
-        #expect(try exampleDocument().root.map(\.key).sorted() == ["centre-floating", "floating-apps", "gap", "layout", "mod1", "mod2"])
+    @Test func theExampleSetsItsRootKeys() throws {
+        #expect(try exampleDocument().root.map(\.key).sorted() == ["centre-floating", "floating-apps", "gap", "layout", "live-resize", "mod1", "mod2"])
     }
 
     @Test func theExampleListsTheDefaultFloatingApps() throws {
