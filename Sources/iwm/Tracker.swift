@@ -26,6 +26,11 @@ import IWMCore
     private var missLogged: Set<WindowID> = []
     private var unreadLogged: Set<WindowID> = []
     private var subscribed: Set<WindowID> = []
+    /// Windows that may be centred: they came from an AX created event, or from an app that was not
+    /// running when the Tracker started.
+    private var fresh: Set<WindowID> = []
+    /// The managed apps running when `start()` began; their windows already open are left where they are.
+    private var startupPids: Set<Int32> = []
     /// Counts activations, so a focused-window read that comes back after a later one is dropped.
     private var activationGeneration = 0
     /// Counts focused-window observations, so a read that started before a newer one is dropped.
@@ -47,6 +52,7 @@ import IWMCore
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        startupPids = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
         observer.start()
         refreshTopology()
         for app in NSWorkspace.shared.runningApplications where AppObserver.isManaged(app) { enumerate(app) }
@@ -187,7 +193,7 @@ import IWMCore
         if kind == .destroyed { return destroyed(pid: pid, element: element) }
         guard let wid = AXWindow.windowID(element) else { return }
         switch kind {
-        case .created: appear(wid, pid: pid, element: element)
+        case .created: appear(wid, pid: pid, element: element, isCreated: true)
         case .focused, .main: feed(.focused(wid))
         case .moved: feed(.moved(wid, frame: AXWindow.frame(element)))
         case .resized: feed(.resized(wid, frame: AXWindow.frame(element)))
@@ -225,8 +231,9 @@ import IWMCore
     // MARK: Windows
 
     /// First sight of a window with its element: store it, read its Space, then describe it.
-    private func appear(_ wid: WindowID, pid: Int32, element: AXUIElement) {
+    private func appear(_ wid: WindowID, pid: Int32, element: AXUIElement, isCreated: Bool = false) {
         guard windows[wid] == nil else { return }
+        if isCreated || !startupPids.contains(pid) { fresh.insert(wid) }
         track(wid, pid: pid, element: element)
         feed(.appeared(wid, pid: pid, space: skyLight?.spaces(of: wid.raw).first))
         guard registry.windows[wid] != nil else { return forget(wid) }
@@ -325,6 +332,7 @@ import IWMCore
     private func forget(_ wid: WindowID) {
         allSpacesTasks.removeValue(forKey: wid)?.cancel()
         windows[wid] = nil
+        fresh.remove(wid)
         missLogged.remove(wid)
         unreadLogged.remove(wid)
         titleTasks.removeValue(forKey: wid)?.cancel()
@@ -508,6 +516,7 @@ import IWMCore
         let focusedBefore = registry.focused
         let decisionsBefore = registry.windows.mapValues(\.decision)
         let floatingBefore = registry.floatingBordered
+        let windowsBefore = registry.windows
         let intents = registry.apply(event)
         if let text = Self.summary(of: event) { log("event \(text)") }
         for intent in intents { log("intent \(intent)") }
@@ -516,6 +525,15 @@ import IWMCore
         controller?.intents(intents)
         if let focused = registry.focused, focused != focusedBefore { controller?.focused(focused) }
         logFloatingBordered(since: floatingBefore)
+        centre(since: windowsBefore)
+    }
+
+    /// Has the Controller centre the windows that just became floating windows.
+    private func centre(since before: [WindowID: WindowRecord]) {
+        let wids = Centring.windows(before: before, after: registry, fresh: fresh)
+        guard !wids.isEmpty else { return }
+        for wid in wids { log("centre \(wid.raw) \(registry.apps[registry.windows[wid]?.pid ?? 0]?.name ?? "?")") }
+        controller?.centre(wids)
     }
 
     /// Tells the Controller when the set of floating windows that get a border changed.

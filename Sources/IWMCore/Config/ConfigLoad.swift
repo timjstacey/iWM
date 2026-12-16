@@ -3,7 +3,7 @@ import Foundation
 /// One problem in a config file, on its 1-based line (0 when the file could not be read).
 public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
     public enum ValueType: Equatable, Sendable {
-        case number, string, table
+        case number, string, boolean, table
     }
 
     public enum Kind: Equatable, Sendable {
@@ -70,6 +70,7 @@ extension ConfigError.ValueType {
         switch self {
         case .number: return "number"
         case .string: return "string"
+        case .boolean: return "boolean"
         case .table: return "table"
         }
     }
@@ -163,6 +164,7 @@ private struct ConfigLoader {
     private mutating func readRoot(_ entry: TOMLEntry) {
         switch entry.key {
         case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
+        case "centre-floating": if let centre = bool(entry, key: "centre-floating") { config.centreFloating = centre }
         case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
         case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
         case "borders", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
@@ -176,6 +178,7 @@ private struct ConfigLoader {
         case "bindings": if let bindings = bindings(table, .main) { config.bindings = bindings }
         case "resize-bindings": if let bindings = bindings(table, .resize) { config.resizeBindings = bindings }
         case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
+        case "centre-floating": fail(table.line, .wrongType(key: "centre-floating", expected: .boolean))
         default: fail(table.line, .unknownTable(table.name))
         }
     }
@@ -211,6 +214,15 @@ private struct ConfigLoader {
     }
 
     // MARK: Numbers and colours
+
+    /// The entry's true or false.
+    private mutating func bool(_ entry: TOMLEntry, key: String) -> Bool? {
+        guard case .boolean(let value) = entry.value else {
+            fail(entry.line, .wrongType(key: key, expected: .boolean))
+            return nil
+        }
+        return value
+    }
 
     /// The entry's number (an integer counts), checked against the key's range.
     private mutating func number(_ entry: TOMLEntry, key: String) -> Double? {

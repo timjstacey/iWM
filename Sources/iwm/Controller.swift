@@ -52,6 +52,8 @@ import IWMCore
     private var ownFocus: (wid: WindowID, until: Double)?
     /// A focus change that came while intents were buffered; applied after the flush.
     private var pendingFocus: WindowID?
+    /// Windows to centre once the flush that takes them out of their tile has written.
+    private var pendingCentres: Set<WindowID> = []
     /// The latest hotkey action that came while intents were buffered or a transition was open.
     private var pendingAction: Action?
     /// An action that needs the front window is waiting for its AX read; later actions wait behind it.
@@ -143,6 +145,73 @@ import IWMCore
         recordPids(new)
         buffer.add(new, at: Self.now)
         scheduleFlush()
+    }
+
+    /// Windows that just became floating windows: each is centred on its display. A window leaving its
+    /// tile in the buffered intents is centred after the flush that removes it, so no tile write for it
+    /// follows; its write result then finds no tile and is ignored.
+    func centre(_ wids: [WindowID]) {
+        guard isStarted, !isPaused, config.centreFloating else { return }
+        pendingCentres.formUnion(wids)
+        guard buffer.isEmpty else { return scheduleFlush() }
+        flushSoon()
+    }
+
+    /// Flushes on the next turn, for work that is pending with nothing buffered. Buffered intents keep
+    /// their own flush time.
+    private func flushSoon() {
+        guard buffer.isEmpty else { return scheduleFlush() }
+        // A pending flush runs the centres too, and may be a deferred forced one that must not be lost.
+        if let task = flushTask, !task.isCancelled { return }
+        flushTask = Task {
+            guard !Task.isCancelled else { return }
+            flushTask = nil
+            flush()
+        }
+    }
+
+    /// Writes the pending centres of floating windows that have left their tile; one still in a tile (a
+    /// remove of it is still to be flushed) stays pending for a later flush, as does one not visible yet
+    /// (`floatingChanged` flushes when it appears). A window that no longer floats as an app window is
+    /// dropped.
+    private func writeCentres() {
+        guard !isPaused, config.centreFloating else { return pendingCentres.removeAll() }
+        pendingCentres = pendingCentres.filter(tracker.registry.floatsAsStandardApp)
+        let bordered = tracker.registry.floatingBordered
+        let wids = pendingCentres.sorted().filter { bordered.contains($0) && workspaces.space(of: $0) == nil }
+        pendingCentres.subtract(wids)
+        for wid in wids { writeCentre(wid) }
+    }
+
+    /// Reads the frame on the app's queue, then centres the window on the display it is on.
+    private func writeCentre(_ wid: WindowID) {
+        guard let element = tracker.element(of: wid), let pid = pid(of: wid)
+        else { return log("centre \(wid.raw) \(label(of: wid)): skipped, no element") }
+        let window = WindowElement(element: element)
+        queues.read(pid: pid, { AXWindow.frame(window.element) }) { [weak self] frame in
+            self?.centreRead(wid, window: window, pid: pid, frame: frame)
+        }
+    }
+
+    private func centreRead(_ wid: WindowID, window: WindowElement, pid: pid_t, frame: CGRect?) {
+        guard !isPaused, config.centreFloating, tracker.element(of: wid) != nil, workspaces.space(of: wid) == nil,
+            tracker.registry.floatsAsStandardApp(wid)
+        else { return }
+        // Not visible (yet): centred when `floatingChanged` flushes after it appears.
+        guard tracker.registry.floatingBordered.contains(wid) else {
+            pendingCentres.insert(wid)
+            return
+        }
+        // A display change or Space transition opened during the read: centre once it is over.
+        guard !isDisplayChangeOpen, tracker.nextQuietCheck(at: Self.now) == nil else {
+            pendingCentres.insert(wid)
+            return flushSoon()
+        }
+        guard let frame, let index = display(for: frame, among: displays.map(\.viewport.frame))
+        else { return log("centre \(wid.raw) \(label(of: wid)): skipped, no frame or display") }
+        let target = centred(frame, in: displays[index].viewport.frame)
+        guard abs(target.minX - frame.minX) > 1 || abs(target.minY - frame.minY) > 1 else { return }
+        writer.submit([WriteJob(window: WindowElement(element: window.element), op: .setFrame(wid, target), isOffSpace: false, isCentre: true)], pid: pid)
     }
 
     /// The window macOS has focused changed (any app, tracked window or not; nil when none). Before
@@ -362,6 +431,7 @@ import IWMCore
         for task in heightRetries.values { task.cancel() }
         heightRetries.removeAll()
         pendingDisplayChange = nil
+        pendingCentres.removeAll()
         isPaused = true
         if resizeMode.exit() { resizeModeChanged("paused") }
         updateBorders()
@@ -421,6 +491,7 @@ import IWMCore
         flushTask = Task {
             try? await Task.sleep(for: .seconds(max(0, at - Self.now)))
             guard !Task.isCancelled else { return }
+            flushTask = nil
             flush()
         }
     }
@@ -436,7 +507,7 @@ import IWMCore
     /// The flush that applies a pending display change appends the windows that moved.
     private func flush(force: Bool = false) {
         guard isStarted, !isPaused,
-            !buffer.isEmpty || pendingFocus != nil || pendingAction != nil || !heldActions.isEmpty || pendingDisplayChange != nil || !pendingDrops.isEmpty || force
+            !buffer.isEmpty || pendingFocus != nil || pendingAction != nil || !heldActions.isEmpty || pendingDisplayChange != nil || !pendingDrops.isEmpty || !pendingCentres.isEmpty || force
         else { return }
         let next = isDisplayChangeOpen ? Self.now + Self.displayChangeRecheck : tracker.nextQuietCheck(at: Self.now)
         if let next {
@@ -444,6 +515,7 @@ import IWMCore
             flushTask = Task {
                 try? await Task.sleep(for: .seconds(max(0.01, next - Self.now)))
                 guard !Task.isCancelled else { return }
+                flushTask = nil
                 flush(force: force)
             }
             return
@@ -475,6 +547,7 @@ import IWMCore
         exitResizeModeIfWindowLeft()
         let ops = write()
         finishDrops(drops)
+        writeCentres()
         if let displayChange { log("display change: \(displayChange.isChanged ? "changed" : "unchanged") \(displays.map(\.uuid)), \(ops) ops") }
         if !batch.isEmpty { log("flush: \(batch.count) buffered -> \(intents.count) intents, \(ops) ops \(intents)") }
         // Held actions were pressed before any pending one (perform holds while any are held).
@@ -868,6 +941,7 @@ import IWMCore
     func floatingChanged() {
         guard isStarted else { return }
         refreshBorders()
+        if !pendingCentres.isEmpty { flushSoon() }
     }
 
     /// A window moved or was resized (SkyLight 806/807). While the button is down the user is
@@ -1169,6 +1243,7 @@ import IWMCore
 
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
+        guard !result.isCentre else { return centreWrote(result) }
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         guard workspaces.space(of: wid) != nil else { return log("write result \(wid.raw) \(label(of: wid)): not in a tile, ignored") }
         if let error = result.error {
@@ -1186,6 +1261,15 @@ import IWMCore
         switch result.op {
         case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed)
         }
+    }
+
+    /// A centre result is not judged. One cancelled by a display change or pause is centred again.
+    private func centreWrote(_ result: WriteResult) {
+        let wid = result.wid
+        guard result.isStale, !isPaused, config.centreFloating, tracker.registry.floatsAsStandardApp(wid)
+        else { return log("centre result \(wid.raw) \(label(of: wid)): not judged") }
+        pendingCentres.insert(wid)
+        flushSoon()
     }
 
     /// A result from before a display change says nothing about where the window is now. Only the

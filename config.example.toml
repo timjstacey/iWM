@@ -34,6 +34,11 @@ mod2 = "hyper"
 # Points between windows and at the edges of the visible frame, 0 to 64.
 gap = 10
 
+# Centre a window on its display when it first floats: apps on the floating list, windows with no
+# zoom button, windows that refuse a resize, windows assigned to All Desktops, and windows floated
+# with the float key. false leaves them where the app puts them.
+centre-floating = true
+
 [borders]
 # Ring thickness in points, 1 to 16.
 width = 2

@@ -62,6 +62,8 @@ public struct Config: Equatable, Sendable {
     public var borders: BorderTheme
     /// Points between windows and at the visible frame's edges.
     public var gap: CGFloat
+    /// Centre a window on its display when it first floats.
+    public var centreFloating: Bool
     /// The modifiers behind the `mod1` chord name and the default focus, resize and Space chords.
     public var mod1: Modifiers
     /// The modifiers behind the `mod2` chord name and the default move and send-to-desktop chords.
@@ -69,12 +71,13 @@ public struct Config: Equatable, Sendable {
 
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
-        mod1: Modifiers = .meh, mod2: Modifiers = .hyper
+        centreFloating: Bool = true, mod1: Modifiers = .meh, mod2: Modifiers = .hyper
     ) {
         self.bindings = bindings
         self.resizeBindings = resizeBindings
         self.borders = borders
         self.gap = gap
+        self.centreFloating = centreFloating
         self.mod1 = mod1
         self.mod2 = mod2
     }
