@@ -93,7 +93,7 @@ import IWMCore
             return "\(chord) in \(press.appName) — expected \(appName) · \(press.focus)"
         }
         switch press.binding.action {
-        case .focus: progress.focusSeen = true
+        case .focus, .focusNext, .focusPrevious: progress.focusSeen = true
         case .move: progress.moveSeen = true
         case .resize, .toggleFullScreen, .toggleLayout, .toggleFloat, .toggleResizeMode, .exitResizeMode, .sendToDesktop: break
         }

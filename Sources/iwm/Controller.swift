@@ -102,6 +102,8 @@ import IWMCore
     private var live = LiveResize()
     /// The display link that ticks the live drag; nil while none runs.
     private var liveTicker: DisplayTicker?
+    /// The display link that watches for the modifiers' release after a focus action; nil while none runs.
+    private var cycleTicker: DisplayTicker?
     /// Windows that got an op, or a write result, while their tile was not on an active Space: written
     /// again when it becomes active, so the first-resize and minimum rules see them as today.
     private var offSpaceWritten: Set<WindowID> = []
@@ -311,6 +313,7 @@ import IWMCore
         isDisplayChangeOpen = true
         if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset), displays) { sawDisplaySetChange = true }
         if resizeMode.exit() { resizeModeChanged("display change") }
+        endCycleWatch()  // its display link may stop with its screen
         updateBorders()
     }
 
@@ -366,6 +369,8 @@ import IWMCore
         case .focus(let direction) where resizeMode.isOn: resize(direction)
         case .resize(let direction) where !resizeMode.isOn: moveFocus { workspaces.focus(direction, on: $0) }
         case .focus(let direction): moveFocus { workspaces.focus(direction, on: $0) }
+        case .focusNext: moveFocus { workspaces.focusNext(on: $0) }
+        case .focusPrevious: moveFocus { workspaces.focusPrevious(on: $0) }
         case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
         case .toggleLayout: changeTile { workspaces.toggleLayout(on: $0, frontToBack: managedFrontToBack()) }
         case .resize(let direction): resize(direction)
@@ -400,7 +405,7 @@ import IWMCore
         case .toggleFloat: toggleFloat(front)
         case .toggleResizeMode: toggleResizeMode(front)
         case .sendToDesktop(let number): sendToDesktop(number, front)
-        case .focus, .move, .resize, .toggleLayout, .exitResizeMode: break
+        case .focus, .focusNext, .focusPrevious, .move, .resize, .toggleLayout, .exitResizeMode: break
         }
     }
 
@@ -446,6 +451,7 @@ import IWMCore
         dragged.removeAll()
         movedThisPress.removeAll()
         endLive()
+        endCycleWatch()
         pendingDrops.removeAll()
         dropTargets.removeAll()
         landed.removeAll()
@@ -720,6 +726,29 @@ import IWMCore
             let wid = workspaces.tile(SpaceKey(display: display, space: space))?.focused
         else { return }
         focusWindow(wid)
+        startCycleWatch(for: wid)
+    }
+
+    /// A deck walk ends when the modifiers come up, as Cmd-Tab does: one display link reads them
+    /// each frame until none of command, control, option or shift is held.
+    private func startCycleWatch(for wid: WindowID) {
+        guard cycleTicker == nil else { return }
+        let screen = skyLight?.bounds(of: wid.raw).flatMap(screen(containing:)) ?? NSScreen.main
+        guard let screen else { return }
+        cycleTicker = DisplayTicker(screen: screen) { [weak self] in self?.cycleTick() }
+    }
+
+    private func cycleTick() {
+        let held = CGEventSource.flagsState(.combinedSessionState).intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+        guard held.isEmpty else { return }
+        endCycleWatch()
+    }
+
+    /// The watch stops and every deck walk ends.
+    private func endCycleWatch() {
+        cycleTicker?.stop()
+        cycleTicker = nil
+        workspaces.endCycles()
     }
 
     /// Changes the active tile of the display under the focused window and writes. The focused

@@ -9,6 +9,7 @@ private func chord(_ key: UInt16, _ modifiers: Modifiers = meh) -> KeyChord { Ke
 private let actionNames: [(Action, String)] = [
     (.focus(.left), "focus-left"), (.focus(.down), "focus-down"),
     (.focus(.up), "focus-up"), (.focus(.right), "focus-right"),
+    (.focusNext, "focus-next"), (.focusPrevious, "focus-previous"),
     (.move(.left), "move-left"), (.move(.down), "move-down"),
     (.move(.up), "move-up"), (.move(.right), "move-right"),
     (.resize(.left), "resize-left"), (.resize(.down), "resize-down"),
@@ -142,7 +143,7 @@ private let actionNames: [(Action, String)] = [
 }
 
 @Suite struct DefaultConfigTests {
-    @Test func theMainTableIsFocusMoveFullScreenLayoutFloatAndResizeMode() {
+    @Test func theMainTableIsFocusCycleMoveFullScreenLayoutFloatAndResizeMode() {
         var expected: Set<Binding> = [
             Binding(chord(KeyCode.h), .focus(.left)), Binding(chord(KeyCode.j), .focus(.down)),
             Binding(chord(KeyCode.k), .focus(.up)), Binding(chord(KeyCode.l), .focus(.right)),
@@ -150,12 +151,13 @@ private let actionNames: [(Action, String)] = [
             Binding(chord(KeyCode.k, hyper), .move(.up)), Binding(chord(KeyCode.l, hyper), .move(.right)),
             Binding(chord(KeyCode.f), .toggleFullScreen), Binding(chord(KeyCode.t), .toggleFloat),
             Binding(chord(KeyCode.r), .toggleResizeMode), Binding(chord(KeyCode.d), .toggleLayout),
+            Binding(chord(0x2D), .focusNext), Binding(chord(0x23), .focusPrevious),
         ]
         for (index, digit) in KeyCode.digits.enumerated() {
             expected.insert(Binding(chord(digit, hyper), .sendToDesktop(index + 1)))
         }
         #expect(Set(Config.default.bindings) == expected)
-        #expect(Config.default.bindings.count == 21)
+        #expect(Config.default.bindings.count == 23)
     }
 
     @Test func theResizeTableIsResizeKeysModeToggleAndEscape() {
@@ -190,7 +192,7 @@ private let actionNames: [(Action, String)] = [
 @Suite struct ActiveBindingsTests {
     @Test func outsideResizeModeItIsTheMainTable() {
         let active = Config.default.activeBindings(resizeMode: false)
-        #expect(active.count == 21)
+        #expect(active.count == 23)
         #expect(active[chord(KeyCode.h)] == .focus(.left))
         #expect(active[chord(KeyCode.escape, [])] == nil)
     }

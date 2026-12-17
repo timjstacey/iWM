@@ -19,6 +19,7 @@
 #
 # Actions
 #   focus-left   focus-down   focus-up   focus-right
+#   focus-next   focus-previous   (in the deck, focus-down and focus-up are these two)
 #   move-left    move-down    move-up    move-right
 #   resize-left  resize-down  resize-up  resize-right
 #   toggle-fullscreen   toggle-layout   toggle-float   toggle-resize-mode   exit-resize-mode
@@ -88,6 +89,8 @@ offset-y = 0
 "mod1+d" = "toggle-layout"
 "mod1+t" = "toggle-float"
 "mod1+r" = "toggle-resize-mode"
+"mod1+n" = "focus-next"
+"mod1+p" = "focus-previous"
 "mod2+1" = "send-to-desktop-1"
 "mod2+2" = "send-to-desktop-2"
 "mod2+3" = "send-to-desktop-3"

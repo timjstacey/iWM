@@ -155,6 +155,23 @@ public struct Workspaces: Equatable, Sendable {
         tiles[key]?.focus(direction, viewport.orientation)
     }
 
+    /// Focuses the next window of the display's active tile (the ring, or a step of the deck walk).
+    public mutating func focusNext(on display: String) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.focusNext()
+    }
+
+    /// As `focusNext`, the other way round.
+    public mutating func focusPrevious(on display: String) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.focusPrevious()
+    }
+
+    /// Ends the deck walk of every tile: the modifiers were released.
+    public mutating func endCycles() {
+        for key in tiles.keys { tiles[key]?.endCycle() }
+    }
+
     /// Moves the display's active tile's focused window.
     public mutating func move(_ direction: Direction, on display: String) {
         guard let (key, viewport) = activeKey(on: display) else { return }

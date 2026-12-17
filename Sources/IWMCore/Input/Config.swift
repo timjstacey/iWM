@@ -119,6 +119,7 @@ public struct Config: Equatable, Sendable {
             Binding(chord(KeyCode.k, mod2), .move(.up)), Binding(chord(KeyCode.l, mod2), .move(.right)),
             Binding(chord(KeyCode.f, mod1), .toggleFullScreen), Binding(chord(KeyCode.d, mod1), .toggleLayout),
             Binding(chord(KeyCode.t, mod1), .toggleFloat), Binding(chord(KeyCode.r, mod1), .toggleResizeMode),
+            Binding(chord(KeyCode.n, mod1), .focusNext), Binding(chord(KeyCode.p, mod1), .focusPrevious),
         ] + (1...9).map { Binding(chord(KeyCode.digits[$0 - 1], mod2), .sendToDesktop($0)) }
         let resize = [
             Binding(chord(KeyCode.h, mod1), .resize(.left)), Binding(chord(KeyCode.j, mod1), .resize(.down)),

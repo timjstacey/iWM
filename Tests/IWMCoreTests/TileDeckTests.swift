@@ -130,11 +130,11 @@ private let orientations: [Orientation] = [.landscape, .portrait]
     }
 
     @Test(arguments: orientations)
-    func focusUpThenDownGoesBack(orientation: Orientation) {
+    func focusUpThenDownWithoutAReleaseWalksBackOverTheFrozenOrder(orientation: Orientation) {
         var tile = deckOf([1, 2, 3])
         tile.focus(.up, orientation)
         tile.focus(.down, orientation)
-        #expect(tile.focused == 1)
+        #expect(tile.focused == 3)
     }
 
     @Test(arguments: orientations, [Direction.left, .right])
