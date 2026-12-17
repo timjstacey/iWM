@@ -22,7 +22,10 @@ import IWMCore
     private var pids: [WindowID: Int32] = [:]
     /// Windows whose first `setFrame` result has been judged by the first-resize rule.
     private var resizeJudged: Set<WindowID> = []
+    /// Windows that have had a tile write succeed with a read-back; a later write error is not a first-write refusal.
+    private var wroteFine: Set<WindowID> = []
     private var widthJudge = WidthJudge()
+    private var writeErrorJudge = WriteErrorJudge()
     private var heightJudge = HeightJudge()
     private var resizeMode = ResizeMode()
     /// Called when resize mode turns on or off, so the hotkey table can follow.
@@ -72,6 +75,7 @@ import IWMCore
     /// Identifies the close-button read in flight, as `frontReadToken` does for the front-window read.
     private var closeReadToken = 0
     private var heightRetries: [WindowID: Task<Void, Never>] = [:]
+    private var writeRetries: [WindowID: Task<Void, Never>] = [:]
     /// Identifies the front-window read in flight; a result or a deadline that finds it changed is late.
     private var frontReadToken = 0
     /// The same for the front-window read after a Space switch, so it never cancels a hotkey's read.
@@ -107,6 +111,7 @@ import IWMCore
     private static let focusEchoWindow = 0.3
     /// How long a height over the ask waits before the window is written again.
     private static let heightRetryDelay = 0.25
+    private static let writeRetryDelay = 0.5
     /// A height this far under a learned minimum height shows the minimum was wrong (as the judge's slack).
     private static let heightSlack: CGFloat = 16
     /// How long a hotkey waits for the front window's AX read before it uses the Registry's focus.
@@ -448,6 +453,9 @@ import IWMCore
         heldActions.removeAll()
         for task in heightRetries.values { task.cancel() }
         heightRetries.removeAll()
+        for task in writeRetries.values { task.cancel() }
+        writeRetries.removeAll()
+        writeErrorJudge = WriteErrorJudge()
         pendingDisplayChange = nil
         pendingCentres.removeAll()
         isPaused = true
@@ -641,11 +649,14 @@ import IWMCore
             widthJudge.forget(wid)
             heightJudge.forget(wid)
             heightRetries.removeValue(forKey: wid)?.cancel()
+            writeErrorJudge.forget(wid)
+            writeRetries.removeValue(forKey: wid)?.cancel()
         }
         pids = pids.filter { workspaces.space(of: $0.key) != nil }
         written = written.filter { workspaces.space(of: $0.key) != nil }
         landed = landed.filter { workspaces.space(of: $0.key) != nil }
         resizeJudged.formIntersection(pids.keys)
+        wroteFine.formIntersection(pids.keys)
         writtenDuringDrag.formIntersection(pids.keys)
     }
 
@@ -1443,9 +1454,10 @@ import IWMCore
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         guard workspaces.space(of: wid) != nil else { return log("write result \(wid.raw) \(label(of: wid)): not in a tile, ignored") }
         if let error = result.error {
-            written[wid] = nil
-            return log("write error \(wid.raw) \(label(of: wid)): AXError \(error.rawValue)")
+            guard let read = result.landed else { return writeFailed(result, error) }
+            log("write error \(wid.raw) \(label(of: wid)): AXError \(error.rawValue), read back \(read)")
         }
+        if result.error == nil { writeErrorJudge.forget(wid) }
         if let read = result.landed { self.landed[wid] = read }
         guard let landed = result.landed else {
             written[wid] = nil
@@ -1454,8 +1466,46 @@ import IWMCore
         // Off-Space windows may take frames an on-Space window would clamp: a job submitted while its Space
         // was inactive is not judged; the window is written again on arrival.
         guard !result.isOffSpace else { return }
+        if result.error == nil { wroteFine.insert(wid) }
         switch result.op {
         case .setFrame(_, let asked): judge(wid, asked: asked, landed: landed)
+        }
+    }
+
+    /// A write error with no read-back clears the cache. An error counts only if it is the newest result, the window is
+    /// unjudged and never written fine, no retry is pending and the result is on-Space. Such a window is
+    /// written once more, then floated, so it does not stay tiled with every rewrite failing.
+    private func writeFailed(_ result: WriteResult, _ error: AXError) {
+        let wid = result.wid
+        let text = "write error \(wid.raw) \(label(of: wid)): AXError \(error.rawValue)"
+        written[wid] = nil
+        guard !result.isOffSpace else { return log(text) }
+        guard writeRetries[wid] == nil else { return log("\(text), retry pending") }
+        guard result.isNewest else { return log(text) }
+        let isJudged = resizeJudged.contains(wid) || wroteFine.contains(wid)
+        switch writeErrorJudge.judge(wid, error: error.rawValue, isJudged: isJudged) {
+        case .ignore:
+            log(text)
+        case .retry:
+            log("\(text), writing again")
+            retryWrite(wid)
+        case .float:
+            resizeJudged.insert(wid)
+            log("float \(wid.raw) \(label(of: wid)): write refused (AXError \(error.rawValue))")
+            tracker.apply(.resizeRefused(wid))
+        }
+    }
+
+    /// Writes the window again after a pause; skipped if it left its tile meanwhile.
+    private func retryWrite(_ wid: WindowID) {
+        writeRetries[wid]?.cancel()
+        writeRetries[wid] = Task {
+            try? await Task.sleep(for: .seconds(Self.writeRetryDelay))
+            guard !Task.isCancelled else { return }
+            writeRetries[wid] = nil
+            guard !isPaused, workspaces.space(of: wid) != nil else { return }
+            written[wid] = nil
+            flushUnlessBuffered()
         }
     }
 
