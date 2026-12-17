@@ -20,6 +20,8 @@ public enum KeyCode {
     public static let j: UInt16 = 0x26
     public static let k: UInt16 = 0x28
     public static let l: UInt16 = 0x25
+    public static let n: UInt16 = 0x2D
+    public static let p: UInt16 = 0x23
     public static let d: UInt16 = 0x02
     public static let f: UInt16 = 0x03
     public static let r: UInt16 = 0x0F
@@ -34,7 +36,7 @@ public enum KeyCode {
 /// Key names for config files: the letters, the digits 1 to 9 and the named keys (ANSI layout).
 private let keyNames: [String: UInt16] = [
     "a": 0x00, "b": 0x0B, "c": 0x08, "d": KeyCode.d, "e": 0x0E, "f": KeyCode.f, "g": 0x05, "h": KeyCode.h,
-    "i": 0x22, "j": KeyCode.j, "k": KeyCode.k, "l": KeyCode.l, "m": 0x2E, "n": 0x2D, "o": 0x1F, "p": 0x23,
+    "i": 0x22, "j": KeyCode.j, "k": KeyCode.k, "l": KeyCode.l, "m": 0x2E, "n": KeyCode.n, "o": 0x1F, "p": KeyCode.p,
     "q": 0x0C, "r": KeyCode.r, "s": 0x01, "t": KeyCode.t, "u": 0x20, "v": 0x09, "w": 0x0D, "x": 0x07,
     "y": 0x10, "z": 0x06, "left": KeyCode.leftArrow, "right": KeyCode.rightArrow, "escape": KeyCode.escape,
 ].merging(zip(KeyCode.digits.indices.map { String($0 + 1) }, KeyCode.digits)) { first, _ in first }
@@ -105,6 +107,9 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// Things a hotkey can do.
 public enum Action: Hashable, Sendable {
     case focus(Direction)
+    /// The next window in the cycle: the master/stack ring, or the deck walk.
+    case focusNext
+    case focusPrevious
     case move(Direction)
     case resize(Direction)
     case toggleFullScreen
@@ -117,13 +122,15 @@ public enum Action: Hashable, Sendable {
 
     /// Every action, for name lookup.
     private static let all: [Action] =
-        [Direction.allCases.map(focus), Direction.allCases.map(move), Direction.allCases.map(resize),
+        [Direction.allCases.map(focus), [focusNext, focusPrevious], Direction.allCases.map(move), Direction.allCases.map(resize),
          [toggleFullScreen, toggleLayout, toggleFloat, toggleResizeMode, exitResizeMode], (1...9).map(sendToDesktop)].flatMap { $0 }
 
     /// The stable name used in config files, such as `focus-left` or `toggle-fullscreen`.
     public var name: String {
         switch self {
         case .focus(let direction): return "focus-\(direction.rawValue)"
+        case .focusNext: return "focus-next"
+        case .focusPrevious: return "focus-previous"
         case .move(let direction): return "move-\(direction.rawValue)"
         case .resize(let direction): return "resize-\(direction.rawValue)"
         case .toggleFullScreen: return "toggle-fullscreen"

@@ -44,6 +44,17 @@ public struct Viewport: Equatable, Sendable {
     }
 }
 
+/// A deck walk in progress: the recency order frozen when it started and the position in it.
+public struct DeckCycle: Equatable, Sendable {
+    public var order: [WindowID]
+    public var index: Int
+
+    public init(order: [WindowID], index: Int) {
+        self.order = order
+        self.index = index
+    }
+}
+
 /// One master window and a stack of the others, for one display and Space, shown as master and
 /// stack or as a deck. Weights belong to stack slots, not windows; any window joining or leaving
 /// resets them and clears full screen.
@@ -63,6 +74,8 @@ public struct Tile: Equatable, Sendable {
     public private(set) var layout: LayoutKind
     /// Every window, the most recently focused first; the deck's depth order, kept in both layouts.
     public private(set) var recency: [WindowID] = []
+    /// The deck walk in progress (like a Cmd-Tab held down); nil when none.
+    public private(set) var cycle: DeckCycle?
 
     public init(layout: LayoutKind = .masterStack) {
         self.layout = layout
@@ -71,6 +84,7 @@ public struct Tile: Equatable, Sendable {
     /// Switches between master/stack and the deck; windows, focus and order stay.
     public mutating func toggleLayout() {
         layout = layout == .deck ? .masterStack : .deck
+        cycle = nil
     }
 
     /// The master, then the stack top to bottom.
@@ -130,6 +144,7 @@ public struct Tile: Equatable, Sendable {
         master = swapped(master)
         stack = stack.map { $0 == old ? new : $0 }
         recency = recency.map { $0 == old ? new : $0 }
+        if let order = cycle?.order { cycle?.order = order.map { $0 == old ? new : $0 } }
         focused = swapped(focused)
         lastStack = swapped(lastStack)
         fullScreen = swapped(fullScreen)
@@ -163,7 +178,7 @@ public struct Tile: Equatable, Sendable {
     }
 
     /// Focus moves to the neighbour in `direction`; nothing there, nothing happens. In the deck,
-    /// down focuses the back window and up the one behind the front; left and right do nothing.
+    /// down is `focusNext` and up is `focusPrevious`; left and right do nothing.
     public mutating func focus(_ direction: Direction, _ orientation: Orientation) {
         guard let focused else { return }
         guard layout == .masterStack else {
@@ -172,6 +187,22 @@ public struct Tile: Equatable, Sendable {
         }
         guard let target = neighbour(of: focused, direction, orientation) else { return }
         setFocus(target)
+    }
+
+    /// Focus moves to the next window: master/stack walks the ring (master, then the stack top to
+    /// bottom, wrapping); the deck walks its frozen order back to front. Nothing with under two windows.
+    public mutating func focusNext() {
+        step(1)
+    }
+
+    /// As `focusNext`, the other way round.
+    public mutating func focusPrevious() {
+        step(-1)
+    }
+
+    /// Ends the deck walk; the next deck step starts a new one from the current recency.
+    public mutating func endCycle() {
+        cycle = nil
     }
 
     // MARK: Move
@@ -244,10 +275,34 @@ public struct Tile: Equatable, Sendable {
 
     private mutating func focusInDeck(_ direction: Direction) {
         switch direction {
-        case .down: if let back = recency.last { setFocus(back) }
-        case .up: if recency.count > 1 { setFocus(recency[1]) }
+        case .down: focusNext()
+        case .up: focusPrevious()
         case .left, .right: break
         }
+    }
+
+    /// `delta` is 1 for next, -1 for previous.
+    private mutating func step(_ delta: Int) {
+        guard let focused, windows.count > 1 else { return }
+        guard layout == .deck else {
+            cycle = nil
+            let all = windows
+            guard let index = all.firstIndex(of: focused) else { return }
+            setFocus(all[(index + delta + all.count) % all.count])
+            return
+        }
+        var walk = liveCycle(focused)
+        walk.index = (walk.index - delta + walk.order.count) % walk.order.count
+        cycle = walk
+        setFocus(walk.order[walk.index])
+    }
+
+    /// The walk in progress, or a new one over the current recency when none is running, focus
+    /// moved elsewhere, or a window joined or left.
+    private func liveCycle(_ focused: WindowID) -> DeckCycle {
+        if let cycle, cycle.order.indices.contains(cycle.index), cycle.order[cycle.index] == focused,
+           Set(cycle.order) == Set(windows), cycle.order.count == recency.count { return cycle }
+        return DeckCycle(order: recency, index: 0)
     }
 
     private mutating func setFocus(_ window: WindowID) {
