@@ -62,6 +62,11 @@ width = 2
 active = "#fab387"      # the focused window (Mocha peach)
 inactive = "#181825"    # every other window (Mocha mantle)
 resize = "#f38ba8"      # the focused window in resize mode (Mocha red)
+# What borders do while you drag with the mouse button down:
+#   "hide"       borders of windows that move hide until you let go
+#   "neighbours" windows that follow a live-resize edge keep their borders; the dragged window's hides
+#   "follow"     every border follows; the dragged window's trails slightly behind it
+during-drag = "follow"
 
 [deck]
 # Points each window behind the front one is shifted up and left, 0 to 64. 0 stacks the windows

@@ -29,6 +29,9 @@ import IWMCore
     var onResizeModeChanged: ((Bool) -> Void)?
     /// Windows whose border is hidden until the button comes up: the user is dragging or edge-resizing them.
     private var dragHidden: Set<WindowID> = []
+    /// Windows that moved while the button is down, since it went down: only a window's first move
+    /// event of a press is checked for being a click. Cleared on release.
+    private var movedThisPress: Set<WindowID> = []
     /// Dropped windows the tiles changed, still in `dragHidden`: their border waits for the first move
     /// the write causes, or for the drop check, so it is not placed at the dragged frame.
     private var awaitingWrite: Set<WindowID> = []
@@ -436,6 +439,7 @@ import IWMCore
         dragHidden.removeAll()
         awaitingWrite.removeAll()
         dragged.removeAll()
+        movedThisPress.removeAll()
         endLive()
         pendingDrops.removeAll()
         dropTargets.removeAll()
@@ -463,6 +467,7 @@ import IWMCore
         guard isStarted, isPaused else { return }
         isPaused = false
         dragged.removeAll()
+        movedThisPress.removeAll()
         endLive()
         pendingDrops.removeAll()
         dropTargets.removeAll()
@@ -996,10 +1001,25 @@ import IWMCore
             guard awaitingWrite.remove(wid) != nil else { return borders.place(wid) }
             return showBorders(of: [wid])
         }
+        let bounds = skyLight?.bounds(of: wid.raw)
+        // Only a window's first move event of a press can be a click: windows iWM wrote, or that already
+        // moved in this press, take the normal path, so a slow drag's half-point steps are never dropped.
+        if let bounds, !writtenDuringDrag.contains(wid), !movedThisPress.contains(wid), !dragHidden.contains(wid),
+            !DragBorders.isChange(bounds: bounds, known: borders.realFrame(of: wid) ?? landed[wid]) {
+            return log("move event with no change while the button is down: \(wid.raw) \(label(of: wid)), not a drag")
+        }
+        movedThisPress.insert(wid)
         awaitingWrite.remove(wid)
         if isTiled, !writtenDuringDrag.contains(wid) { dragged.insert(wid) }
         if dragged.contains(wid) { startLive(wid) }
-        if dragHidden.insert(wid).inserted { updateBorders() }
+        // iWM never writes a floating window, so one that moves is the user's own drag.
+        let isDragged = dragged.contains(wid) || !isTiled
+        if dragHidden.contains(wid) || DragBorders.hides(mode: config.borders.duringDrag, isDragged: isDragged) {
+            if dragHidden.insert(wid).inserted { updateBorders() }
+        } else if !writtenDuringDrag.contains(wid) {
+            // A written window's border follows its write target and newest result: the event may carry a half-applied frame.
+            borders.place(wid)
+        }
         watchMouse()
     }
 
@@ -1045,9 +1065,19 @@ import IWMCore
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
         let onSpace = submitted.filter { activeKey(of: $0) != nil }
+        if Self.isMouseDown { placeBorders(at: ops, of: onSpace) }
         settleWrittenDrags(onSpace)
         if Self.isMouseDown { watchDrag(onSpace) }
         return submitted
+    }
+
+    /// While the button is down and borders stay visible during a drag, moves the border of each
+    /// written window to its write target, so it moves with the write and not with the window's 806/807.
+    private func placeBorders(at ops: [WindowOp], of windows: [WindowID]) {
+        guard config.borders.duringDrag != .hide else { return }
+        for case .setFrame(let wid, let frame) in ops where windows.contains(wid) && !dragHidden.contains(wid) {
+            borders.place(wid, around: frame)
+        }
     }
 
     /// iWM's own write supersedes a drag: a dragged window written before its drop is read is
@@ -1112,6 +1142,7 @@ import IWMCore
         while !Task.isCancelled {
             while !Task.isCancelled, Self.isMouseDown { try? await Task.sleep(for: .seconds(Self.dragPoll)) }
             guard !Task.isCancelled else { return }
+            movedThisPress.removeAll()
             endLive()
             let release = Release(
                 candidates: WindowUnderCursor.candidates(), dragged: dragged, mouseDowns: Self.leftMouseDowns)
@@ -1273,6 +1304,12 @@ import IWMCore
         return workspaces.layout(on: display)
     }
 
+    /// The newest write for a window came back: a border placed at its target is re-placed from the real bounds, as the write may not have landed.
+    private func replaceBorder(of wid: WindowID) {
+        guard borders.shows(wid), !dragHidden.contains(wid), !awaitingWrite.contains(wid) else { return }
+        borders.place(wid)
+    }
+
     /// A live write came back, stale or not: it is not judged, and the window may have a newer frame waiting.
     private func liveWrote(_ wid: WindowID) {
         live.finished(wid, at: Self.now)
@@ -1401,6 +1438,7 @@ import IWMCore
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
         guard !result.isCentre else { return centreWrote(result) }
+        if result.isNewest { replaceBorder(of: wid) }
         guard !result.isLive else { return liveWrote(wid) }
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }
         guard workspaces.space(of: wid) != nil else { return log("write result \(wid.raw) \(label(of: wid)): not in a tile, ignored") }

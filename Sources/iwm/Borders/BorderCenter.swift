@@ -8,6 +8,9 @@ import IWMCore
     private struct Border {
         let panel: BorderPanel
         var colour: Colour
+        /// The window's last real frame, as read when the panel was created or placed at the window;
+        /// never a write target.
+        var realFrame: CGRect?
     }
 
     private let skyLight: SkyLight?
@@ -63,8 +66,20 @@ import IWMCore
 
     /// Moves the window's panel to the window's real frame.
     func place(_ wid: WindowID) {
-        guard let border = borders[wid], let frame = frame(of: wid) else { return }
-        border.panel.place(around: frame)
+        guard let frame = frame(of: wid) else { return }
+        place(wid, around: frame)
+        borders[wid]?.realFrame = frame
+    }
+
+    /// Moves the window's panel around `frame`, a frame the window is about to have. No panel, no-op.
+    func place(_ wid: WindowID, around frame: CGRect) {
+        borders[wid]?.panel.place(around: frame)
+    }
+
+    /// The window's last real frame seen by `place(_:)` or at creation, not a frame it was placed around
+    /// ahead of a write.
+    func realFrame(of wid: WindowID) -> CGRect? {
+        borders[wid]?.realFrame
     }
 
     /// A window's order changed (SkyLight 808). Ordering our own panels raises 808 too, so those
@@ -128,7 +143,7 @@ import IWMCore
         panel.place(around: frame)
         panel.orderAbove(wid)
         keepBelowFocused()
-        borders[wid] = Border(panel: panel, colour: colour)
+        borders[wid] = Border(panel: panel, colour: colour, realFrame: frame)
     }
 
     private func remove(_ wid: WindowID) {

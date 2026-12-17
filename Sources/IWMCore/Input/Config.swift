@@ -27,6 +27,16 @@ public struct Colour: Hashable, Sendable {
     }
 }
 
+/// What a border does while a mouse button is down and its window moves.
+public enum BorderDragMode: Equatable, Sendable {
+    /// Every border that moves hides until the drop.
+    case hide
+    /// Windows that follow a live-resize edge keep their borders; the dragged window's hides.
+    case neighbours
+    /// Every border follows, the dragged window's trailing slightly behind it.
+    case follow
+}
+
 /// Focus border colours.
 public struct BorderTheme: Equatable, Sendable {
     public var active: Colour
@@ -35,12 +45,15 @@ public struct BorderTheme: Equatable, Sendable {
     public var resize: Colour
     /// Ring thickness in points.
     public var width: CGFloat
+    /// What borders do while a window is dragged.
+    public var duringDrag: BorderDragMode
 
-    public init(active: Colour, inactive: Colour, resize: Colour, width: CGFloat) {
+    public init(active: Colour, inactive: Colour, resize: Colour, width: CGFloat, duringDrag: BorderDragMode = .follow) {
         self.active = active
         self.inactive = inactive
         self.resize = resize
         self.width = width
+        self.duringDrag = duringDrag
     }
 }
 
