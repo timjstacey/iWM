@@ -18,6 +18,7 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
         case noModifier(KeyChord)
         case badColour(String)
         case unknownLayout(String)
+        case unknownDragMode(String)
         case outOfRange(key: String, value: Double, range: ClosedRange<Double>)
         case syntax(TOMLError.Kind)
         case readFailed(String)
@@ -47,6 +48,7 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
         case .duplicateChord(let chord): return "\(chord) is bound twice in one table"
         case .noModifier(let chord): return "\(chord) needs ctrl or cmd in [bindings] (other keys type characters); bare keys are for [resize-bindings]"
         case .unknownLayout(let value): return "layout \"\(value)\" is not \"master-stack\" or \"deck\""
+        case .unknownDragMode(let value): return "borders.during-drag \"\(value)\" is not \"hide\", \"neighbours\" or \"follow\""
         case .badColour(let value): return "colour \"\(value)\" is not #rrggbb"
         case .outOfRange(let key, let value, let range):
             return "\"\(key)\" is \(Self.number(value)), must be \(Self.number(range.lowerBound)) to \(Self.number(range.upperBound))"
@@ -323,6 +325,22 @@ private struct ConfigLoader {
         return colour
     }
 
+    /// The entry's border mode during a drag.
+    private mutating func dragMode(_ entry: TOMLEntry) -> BorderDragMode? {
+        guard case .string(let text) = entry.value else {
+            fail(entry.line, .wrongType(key: "borders.during-drag", expected: .string))
+            return nil
+        }
+        switch text {
+        case "hide": return .hide
+        case "neighbours": return .neighbours
+        case "follow": return .follow
+        default:
+            fail(entry.line, .unknownDragMode(text))
+            return nil
+        }
+    }
+
     private mutating func readBorders(_ entries: [TOMLEntry]) {
         for entry in entries {
             let key = "borders.\(entry.key)"
@@ -331,6 +349,7 @@ private struct ConfigLoader {
             case "active": if let colour = colour(entry, key: key) { config.borders.active = colour }
             case "inactive": if let colour = colour(entry, key: key) { config.borders.inactive = colour }
             case "resize": if let colour = colour(entry, key: key) { config.borders.resize = colour }
+            case "during-drag": if let mode = dragMode(entry) { config.borders.duringDrag = mode }
             default: fail(entry.line, .unknownKey(key))
             }
         }

@@ -84,7 +84,7 @@ private func pairs(_ table: TOMLTable) -> [String] {
     }
 
     @Test func theExampleSetsEveryBordersKey() throws {
-        #expect(try table("borders").entries.map(\.key).sorted() == ["active", "inactive", "resize", "width"])
+        #expect(try table("borders").entries.map(\.key).sorted() == ["active", "during-drag", "inactive", "resize", "width"])
     }
 
     @Test func theExampleListsEveryDefaultMainBinding() throws {
