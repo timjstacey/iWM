@@ -76,6 +76,13 @@ during-drag = "follow"
 offset-x = 0
 offset-y = 0
 
+[animation]
+# Eases tile moves and resizes (relayout, move, open, close, deck) over a short time. Off by
+# default. Never animates while System Settings > Accessibility > Reduce Motion is on.
+enabled = false
+# Milliseconds from start to final frame, a whole number from 50 to 500.
+duration-ms = 120
+
 [bindings]
 "mod1+h" = "focus-left"
 "mod1+j" = "focus-down"

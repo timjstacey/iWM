@@ -57,6 +57,19 @@ public struct BorderTheme: Equatable, Sendable {
     }
 }
 
+/// Optional animation of tile writes.
+public struct AnimationConfig: Equatable, Sendable {
+    /// Animate tile writes; never while Reduce Motion is on.
+    public var enabled: Bool
+    /// Milliseconds from start to final frame.
+    public var durationMs: Int
+
+    public init(enabled: Bool = false, durationMs: Int = 120) {
+        self.enabled = enabled
+        self.durationMs = durationMs
+    }
+}
+
 /// The two binding tables of a `Config`.
 public enum BindingTable: Hashable, Sendable {
     case main, resize
@@ -84,6 +97,8 @@ public struct Config: Equatable, Sendable {
     public var centreFloating: Bool
     /// Neighbouring windows follow a shared edge while the user drags it.
     public var liveResize: Bool
+    /// Optional animation of tile writes.
+    public var animation: AnimationConfig
     /// Bundle IDs of the apps whose windows always float, as written in the config.
     public var floatingApps: Set<String>
     /// The modifiers behind the `mod1` chord name and the default focus, resize and Space chords.
@@ -93,7 +108,7 @@ public struct Config: Equatable, Sendable {
 
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
-        layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, liveResize: Bool = true, floatingApps: Set<String> = Admission.knownFloatingApps,
+        layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, liveResize: Bool = true, animation: AnimationConfig = AnimationConfig(), floatingApps: Set<String> = Admission.knownFloatingApps,
         mod1: Modifiers = .meh, mod2: Modifiers = .hyper
     ) {
         self.bindings = bindings
@@ -104,6 +119,7 @@ public struct Config: Equatable, Sendable {
         self.deckOffset = deckOffset
         self.centreFloating = centreFloating
         self.liveResize = liveResize
+        self.animation = animation
         self.floatingApps = floatingApps
         self.mod1 = mod1
         self.mod2 = mod2
