@@ -126,6 +126,7 @@ public struct ConfigErrors: Error, Equatable, Sendable {
 extension Config {
     private static let gapRange: ClosedRange<Double> = 0...64
     private static let widthRange: ClosedRange<Double> = 1...16
+    private static let durationRange: ClosedRange<Double> = 50...500
 
     /// Reads a config file's text on top of the defaults.
     public static func load(text: String) -> Result<Config, ConfigErrors> {
@@ -148,7 +149,8 @@ extension Config {
     }
 
     fileprivate static func range(of key: String) -> ClosedRange<Double> {
-        key == "gap" || key.hasPrefix("deck.") ? gapRange : widthRange
+        if key == "animation.duration-ms" { return durationRange }
+        return key == "gap" || key.hasPrefix("deck.") ? gapRange : widthRange
     }
 }
 
@@ -178,7 +180,7 @@ private struct ConfigLoader {
         case "floating-apps": if let apps = bundleIDs(entry) { config.floatingApps = apps }
         case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
         case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
-        case "borders", "deck", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
+        case "borders", "deck", "animation", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
         default: fail(entry.line, .unknownKey(entry.key))
         }
     }
@@ -187,6 +189,7 @@ private struct ConfigLoader {
         switch table.name {
         case "borders": readBorders(table.entries)
         case "deck": readDeck(table.entries)
+        case "animation": readAnimation(table.entries)
         case "bindings": if let bindings = bindings(table, .main) { config.bindings = bindings }
         case "resize-bindings": if let bindings = bindings(table, .resize) { config.resizeBindings = bindings }
         case "layout": fail(table.line, .wrongType(key: "layout", expected: .string))
@@ -224,6 +227,27 @@ private struct ConfigLoader {
             default: fail(entry.line, .unknownKey(key))
             }
         }
+    }
+
+    private mutating func readAnimation(_ entries: [TOMLEntry]) {
+        for entry in entries {
+            let key = "animation.\(entry.key)"
+            switch entry.key {
+            case "enabled": if let enabled = bool(entry, key: key) { config.animation.enabled = enabled }
+            case "duration-ms": if let duration = wholeNumber(entry, key: key) { config.animation.durationMs = duration }
+            default: fail(entry.line, .unknownKey(key))
+            }
+        }
+    }
+
+    /// The entry's number in the key's range, which must have no fraction.
+    private mutating func wholeNumber(_ entry: TOMLEntry, key: String) -> Int? {
+        guard let value = number(entry, key: key) else { return nil }
+        guard let whole = Int(exactly: value) else {
+            fail(entry.line, .outOfRange(key: key, value: value, range: Config.range(of: key)))
+            return nil
+        }
+        return whole
     }
 
     // MARK: Floating apps

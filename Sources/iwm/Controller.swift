@@ -102,6 +102,11 @@ import IWMCore
     private var live = LiveResize()
     /// The display link that ticks the live drag; nil while none runs.
     private var liveTicker: DisplayTicker?
+    /// The animation run in progress, if any (the spike of issue #6).
+    private var animations = Animations()
+    private var animationTicker: DisplayTicker?
+    /// Whether the log already says animation is skipped for Reduce Motion since it last changed.
+    private var reduceMotionLogged = false
     /// The display link that watches for the modifiers' release after a focus action; nil while none runs.
     private var cycleTicker: DisplayTicker?
     /// Windows that got an op, or a write result, while their tile was not on an active Space: written
@@ -310,6 +315,7 @@ import IWMCore
     func displaysChanging() {
         guard isStarted else { return }
         writer.cancelAll()
+        stopAnimations()
         isDisplayChangeOpen = true
         if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset), displays) { sawDisplaySetChange = true }
         if resizeMode.exit() { resizeModeChanged("display change") }
@@ -429,6 +435,7 @@ import IWMCore
         let oldGap = config.gap, oldOffset = config.deckOffset
         config = new
         workspaces.defaultLayout = new.layout
+        if !new.animation.enabled { finishAnimations() }
         updateBorders()
         guard isStarted, !isPaused, !isDisplayChangeOpen, new.gap != oldGap || new.deckOffset != oldOffset
         else { return }
@@ -442,6 +449,8 @@ import IWMCore
     /// Stops flushing and writing.
     func pause() {
         guard isStarted, !isPaused else { return }
+        // Windows part-way through a glide get their final frames before the pause drops the animation state.
+        submitFinals(animations.finishAll(at: Self.now))
         flushTask?.cancel()
         mouseWatcher?.cancel()
         mouseWatcher = nil
@@ -451,6 +460,7 @@ import IWMCore
         dragged.removeAll()
         movedThisPress.removeAll()
         endLive()
+        stopAnimations()
         endCycleWatch()
         pendingDrops.removeAll()
         dropTargets.removeAll()
@@ -503,6 +513,8 @@ import IWMCore
     func shutdown() {
         guard isStarted else { return }
         flushTask?.cancel()
+        finishAnimations()
+        endAnimations()
         borders.removeAll()
         writer.drain(timeout: 1)
     }
@@ -995,10 +1007,17 @@ import IWMCore
                 targets[wid] = target
             }
         }
+        animations.cancel(except: Set(targets.keys))
+        for wid in offSpace where animations.isAnimating(wid) || animations.awaitsFinal(wid) {
+            animations.cancel(wid)
+            written[wid] = nil
+        }
         let ops = FramePlan.plan(targets: targets, written: written)
         for (wid, target) in targets where ops.contains(where: { $0.window == wid }) { written[wid] = target }
         offSpaceWritten.formUnion(offSpace.intersection(ops.map(\.window)))
-        submit(ops)
+        let (moves, rest) = animatable(ops)
+        submit(rest)
+        beginAnimations(moves)
         updateBorders()
         return ops.count
     }
@@ -1040,6 +1059,12 @@ import IWMCore
         guard Self.isMouseDown else {
             guard awaitingWrite.remove(wid) != nil else { return borders.place(wid) }
             return showBorders(of: [wid])
+        }
+        // A window iWM is gliding is written by iWM, not dragged: it is rewritten after the release like one written
+        // during a drag. One whose final write is out is like any window with a write in flight.
+        if animations.isAnimating(wid) {
+            settleWrittenDrags([wid])
+            watchDrag([wid])
         }
         let bounds = skyLight?.bounds(of: wid.raw)
         // Only a window's first move event of a press can be a click: windows iWM wrote, or that already
@@ -1094,13 +1119,8 @@ import IWMCore
         var byPid: [Int32: [WriteJob]] = [:]
         var submitted: [WindowID] = []
         for op in ops {
-            guard let element = tracker.element(of: op.window), let pid = pids[op.window] ?? tracker.registry.windows[op.window]?.pid
-            else {
-                log("no AX element or pid for window \(op.window.raw), not written")
-                written[op.window] = nil
-                continue
-            }
-            byPid[pid, default: []].append(WriteJob(window: WindowElement(element: element), op: op, isOffSpace: activeKey(of: op.window) == nil, isLive: isLive))
+            guard let (element, pid) = writeTarget(of: op.window) else { continue }
+            byPid[pid, default: []].append(WriteJob(window: element, op: op, isOffSpace: activeKey(of: op.window) == nil, isLive: isLive))
             submitted.append(op.window)
         }
         for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
@@ -1109,6 +1129,16 @@ import IWMCore
         settleWrittenDrags(onSpace)
         if Self.isMouseDown { watchDrag(onSpace) }
         return submitted
+    }
+
+    /// The window's element and app to write through; nil, logged and cleared from the write cache, when it has none.
+    private func writeTarget(of wid: WindowID) -> (element: WindowElement, pid: Int32)? {
+        guard let element = tracker.element(of: wid), let pid = pids[wid] ?? tracker.registry.windows[wid]?.pid else {
+            log("no AX element or pid for window \(wid.raw), not written")
+            written[wid] = nil
+            return nil
+        }
+        return (WindowElement(element: element), pid)
     }
 
     /// While the button is down and borders stay visible during a drag, moves the border of each
@@ -1369,6 +1399,147 @@ import IWMCore
         live = LiveResize()
     }
 
+    // MARK: Animation
+
+    /// Splits `ops` into the moves to animate and the ops to write at once. A window that is not
+    /// animated loses any animation it had.
+    private func animatable(_ ops: [WindowOp]) -> (moves: [(wid: WindowID, from: CGRect, to: CGRect)], rest: [WindowOp]) {
+        guard canAnimate else {
+            for op in ops { animations.cancel(op.window) }
+            return ([], ops)
+        }
+        var moves: [(wid: WindowID, from: CGRect, to: CGRect)] = []
+        var rest: [WindowOp] = []
+        for op in ops {
+            guard case .setFrame(let wid, let target) = op, activeKey(of: wid) != nil,
+                let from = animations.current(wid) ?? landed[wid] ?? tracker.registry.windows[wid]?.frame,
+                Self.isFar(from, from: target)
+            else {
+                animations.cancel(op.window)
+                rest.append(op)
+                continue
+            }
+            moves.append((wid, from, target))
+        }
+        return (moves, rest)
+    }
+
+    /// Animation is on, Reduce Motion is off and the button is up. Logs once per change of Reduce Motion.
+    private var canAnimate: Bool {
+        guard config.animation.enabled else { return false }
+        let isReduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if isReduced, !reduceMotionLogged { log("animation skipped: Reduce Motion is on") }
+        reduceMotionLogged = isReduced
+        return !isReduced && !Self.isMouseDown
+    }
+
+    /// A frame over a point from another on any side.
+    private static func isFar(_ a: CGRect, from b: CGRect) -> Bool {
+        [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].contains { abs($0) > 1 }
+    }
+
+    /// Starts the moves, starts the display link if it is not running and takes the first step now.
+    private func beginAnimations(_ moves: [(wid: WindowID, from: CGRect, to: CGRect)]) {
+        guard !moves.isEmpty else { return }
+        if !animations.isActive { animations.config = config.animation }
+        for move in moves { animations.start(move.wid, from: move.from, to: move.to, at: Self.now) }
+        if animationTicker == nil, let screen = animationScreen(for: moves.map(\.to)) {
+            animationTicker = DisplayTicker(screen: screen) { [weak self] in self?.animationTick() }
+        }
+        guard animationTicker != nil else { return finishAnimations() }
+        animationTick()
+    }
+
+    /// The screen of the targets with the highest refresh rate; the main screen when none holds one.
+    private func animationScreen(for frames: [CGRect]) -> NSScreen? {
+        frames.compactMap(screen(containing:)).max { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond } ?? NSScreen.main
+    }
+
+    /// One display frame of an animation: in-between writes, and the final write of each window that is due.
+    private func animationTick() {
+        guard !isPaused else { return stopAnimations() }
+        guard !Self.isMouseDown else {
+            submitFinals(animations.finishAll(at: Self.now))
+            return endAnimationsIfDone()
+        }
+        // As the flush: held while a display change or a Space transition is open; time keeps passing.
+        guard !isDisplayChangeOpen, tracker.nextQuietCheck(at: Self.now) == nil else { return }
+        cancelOffSpaceAnimations()
+        let now = Self.now
+        let due = animations.tick(at: now)
+        let queued = Set(submitAnimation(due.steps))
+        animations.submitted(due.steps.filter { queued.contains($0.window) }, at: now)
+        submitFinals(due.finals)
+        endAnimationsIfDone()
+    }
+
+    /// A window whose Space went inactive since its last step stops: it is written again, off Space or
+    /// on return, by the flush.
+    private func cancelOffSpaceAnimations() {
+        let gone = animations.animating.filter { activeKey(of: $0) == nil }
+        guard !gone.isEmpty else { return }
+        for wid in gone {
+            animations.cancel(wid)
+            written[wid] = nil
+        }
+        flushUnlessBuffered()
+    }
+
+    /// Queues the in-between writes of an animation, without read-back; returns the windows queued.
+    /// A window with no element loses its animation.
+    private func submitAnimation(_ steps: [WindowOp]) -> [WindowID] {
+        var byPid: [Int32: [WriteJob]] = [:]
+        var queued: [WindowID] = []
+        for step in steps {
+            guard let (element, pid) = writeTarget(of: step.window) else { animations.cancel(step.window); continue }
+            var job = WriteJob(window: element, op: step, isLive: true)
+            job.isAnimation = true
+            job.readsBack = false
+            byPid[pid, default: []].append(job)
+            queued.append(step.window)
+        }
+        for (pid, jobs) in byPid { writer.submit(jobs, pid: pid) }
+        return queued
+    }
+
+    /// Writes the final frames as normal, judged writes; one that cannot be queued is not awaited.
+    private func submitFinals(_ finals: [WindowOp]) {
+        let queued = Set(submit(finals))
+        for op in finals where !queued.contains(op.window) { animations.finalFinished(op.window, at: Self.now) }
+    }
+
+    /// An in-between write came back: the border goes round the frame the app has just taken.
+    private func animationWrote(_ result: WriteResult) {
+        animations.finished(result.wid, at: Self.now)
+        guard result.isNewest, borders.shows(result.wid), case .setFrame(_, let frame) = result.op else { return }
+        borders.place(result.wid, around: frame)
+    }
+
+    /// The run is over once nothing moves and every final result is back: the link stops and the run is logged.
+    private func endAnimationsIfDone() {
+        guard !animations.isActive else { return }
+        endAnimations()
+    }
+
+    /// Drops every animation; the windows that had not finished are written again by the next flush.
+    private func stopAnimations() {
+        for wid in animations.cancelAll() { written[wid] = nil }
+        endAnimations()
+    }
+
+    /// Ends every animation at its final frame, written as normal judged writes; the run ends with the last result.
+    private func finishAnimations() {
+        submitFinals(animations.finishAll(at: Self.now))
+        endAnimationsIfDone()
+    }
+
+    private func endAnimations() {
+        animationTicker?.stop()
+        animationTicker = nil
+        if let summary = animations.summary { log(summary) }
+        animations = Animations(config: config.animation)
+    }
+
     // MARK: Drops
 
     /// Applies the pending drops in window order; the windows the tiles change are written to their
@@ -1450,6 +1621,8 @@ import IWMCore
     /// origin is not where `written` says (see `dropChecked`).
     private func checkDrop(_ windows: Set<WindowID>) {
         for wid in windows.sorted() where workspaces.space(of: wid) != nil {
+            // A window still gliding reads a mid-tween frame; its final write is judged like any other.
+            guard !animations.isAnimating(wid), !animations.awaitsFinal(wid) else { continue }
             guard let element = tracker.element(of: wid), let pid = pid(of: wid) else { continue }
             let window = WindowElement(element: element)
             queues.read(pid: pid, { AXWindow.frame(window.element) }) { [weak self] got in
@@ -1477,7 +1650,12 @@ import IWMCore
 
     private func wrote(_ result: WriteResult) {
         let wid = result.wid
+        if !result.isLive, !result.isAnimation, animations.awaitsFinal(wid) {
+            animations.finalFinished(wid, at: Self.now)
+            endAnimationsIfDone()
+        }
         guard !result.isCentre else { return centreWrote(result) }
+        guard !result.isAnimation else { return animationWrote(result) }
         if result.isNewest { replaceBorder(of: wid) }
         guard !result.isLive else { return liveWrote(wid) }
         guard !result.isStale else { return dropStale(wid, isNewest: result.isNewest) }

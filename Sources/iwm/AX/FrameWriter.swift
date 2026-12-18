@@ -18,6 +18,11 @@ struct WriteJob: Sendable {
     var isCentre = false
     /// A preview write during an edge drag; skipped once a newer job for the window exists, and its result is not judged.
     var isLive = false
+    /// An in-between frame of an animation (also `isLive`); its result is not judged.
+    var isAnimation = false
+    /// False when the size is left alone because it is already what the window has.
+    /// False to skip the read-back and the retry: the result says only that the writes went through.
+    var readsBack = true
     /// Stamped by `FrameWriter.submit`; a delayed retry is dropped once a newer job for the window exists.
     var generation: UInt64 = 0
     /// Stamped by `FrameWriter.submit`; a job from an older epoch than the writer's is skipped.
@@ -49,6 +54,8 @@ struct WriteResult: Sendable {
     var isCentre = false
     /// The job's `isLive`.
     var isLive = false
+    /// The job's `isAnimation`.
+    var isAnimation = false
     /// The job's generation, from `FrameWriter.submit`.
     var generation: UInt64 = 0
     /// No newer job for the window had been submitted when the result came back; set on the main actor.
@@ -58,7 +65,7 @@ struct WriteResult: Sendable {
     static func cancelled(_ job: WriteJob) -> WriteResult {
         WriteResult(
             wid: job.op.window, op: job.op, landed: nil, isHit: false, error: nil, isStale: true, isOffSpace: job.isOffSpace,
-            isCentre: job.isCentre, isLive: job.isLive, generation: job.generation)
+            isCentre: job.isCentre, isLive: job.isLive, isAnimation: job.isAnimation, generation: job.generation)
     }
 }
 
@@ -267,10 +274,16 @@ private final class Newest: @unchecked Sendable {
         let element = job.window.element
         switch job.op {
         case .setFrame(let wid, let rect):
-            let first = attempt([
+            let steps = [
                 { AXWindow.setPosition(element, rect.origin, timeout: timeout) },
                 { AXWindow.setSize(element, rect.size, timeout: timeout) },
-            ])
+            ]
+            let first = attempt(steps)
+            guard job.readsBack else {
+                return WriteResult(
+                    wid: wid, op: job.op, landed: nil, isHit: false, error: first, isOffSpace: job.isOffSpace,
+                    isCentre: job.isCentre, isLive: job.isLive, isAnimation: job.isAnimation, generation: job.generation)
+            }
             var landed = AXWindow.frame(element, timeout: timeout)
             var error = first
             // A height-only miss is accepted (a minimum height in a short stack slot): no retry.
@@ -286,7 +299,7 @@ private final class Newest: @unchecked Sendable {
             let isHit = landed.map { FramePlan.isHit(asked: rect, got: $0) } ?? false
             return WriteResult(
                 wid: wid, op: job.op, landed: landed, isHit: isHit, error: error, isOffSpace: job.isOffSpace,
-                isCentre: job.isCentre, isLive: job.isLive, generation: job.generation)
+                isCentre: job.isCentre, isLive: job.isLive, isAnimation: job.isAnimation, generation: job.generation)
         }
     }
 
