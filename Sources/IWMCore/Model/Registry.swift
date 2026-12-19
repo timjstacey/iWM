@@ -226,7 +226,7 @@ public struct Registry: Equatable, Sendable {
     private mutating func floatingAppsChanged(_ bundleIDs: Set<String>) {
         admission.floatingApps = bundleIDs
         for record in windows.values where !record.isResizeRefused {
-            guard let facts = record.facts else { continue }
+            guard record.facts != nil else { continue }
             let app = apps[record.pid]
             if admission.isFloatingApp(app?.bundleID) {
                 windows[record.id]?.decision = .float(.appException)

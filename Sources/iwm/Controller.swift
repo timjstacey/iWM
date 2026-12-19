@@ -378,6 +378,8 @@ import IWMCore
         case .focusNext: moveFocus { workspaces.focusNext(on: $0) }
         case .focusPrevious: moveFocus { workspaces.focusPrevious(on: $0) }
         case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
+        case .moveNext: changeTile { workspaces.moveNext(on: $0) }
+        case .movePrevious: changeTile { workspaces.movePrevious(on: $0) }
         case .toggleLayout: changeTile { workspaces.toggleLayout(on: $0, frontToBack: managedFrontToBack()) }
         case .resize(let direction): resize(direction)
         case .exitResizeMode: if resizeMode.exit() { resizeModeChanged("escape") }
@@ -411,7 +413,7 @@ import IWMCore
         case .toggleFloat: toggleFloat(front)
         case .toggleResizeMode: toggleResizeMode(front)
         case .sendToDesktop(let number): sendToDesktop(number, front)
-        case .focus, .focusNext, .focusPrevious, .move, .resize, .toggleLayout, .exitResizeMode: break
+        case .focus, .focusNext, .focusPrevious, .move, .moveNext, .movePrevious, .resize, .toggleLayout, .exitResizeMode: break
         }
     }
 

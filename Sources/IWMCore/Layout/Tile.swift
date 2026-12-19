@@ -225,6 +225,17 @@ public struct Tile: Equatable, Sendable {
         return true
     }
 
+    /// Every window moves one place on round the ring (master, then the stack top to bottom,
+    /// wrapping), the last into the master; sizes stay with the places. Nothing in the deck.
+    public mutating func moveNext() {
+        rotate(1)
+    }
+
+    /// As `moveNext`, the other way round.
+    public mutating func movePrevious() {
+        rotate(-1)
+    }
+
     // MARK: Resize
 
     /// Moves the focused window's shared edge in `direction`: the ratio by `ratioStep`, or the
@@ -374,5 +385,18 @@ public struct Tile: Equatable, Sendable {
         master = all.first
         stack = Array(all.dropFirst())
         lastStack = min(a, b) == 0 ? all[max(a, b)] : focused
+    }
+
+    /// The window at place `i` goes to `i + delta`, wrapping; `delta` is 1 for next, -1 for previous.
+    /// `lastStack` is the focused window, or the one in the stack place it left if it is now the master.
+    private mutating func rotate(_ delta: Int) {
+        guard layout == .masterStack, let focused, windows.count > 1,
+              let from = windows.firstIndex(of: focused) else { return }
+        let old = windows
+        var all = old
+        for (i, window) in old.enumerated() { all[(i + delta + old.count) % old.count] = window }
+        master = all.first
+        stack = Array(all.dropFirst())
+        lastStack = all.first == focused ? all[from] : focused
     }
 }

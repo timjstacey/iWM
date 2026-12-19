@@ -21,6 +21,7 @@
 #   focus-left   focus-down   focus-up   focus-right
 #   focus-next   focus-previous   (in the deck, focus-down and focus-up are these two)
 #   move-left    move-down    move-up    move-right
+#   move-next    move-previous   (rotate every window one place round the master and stack; not in the deck)
 #   resize-left  resize-down  resize-up  resize-right
 #   toggle-fullscreen   toggle-layout   toggle-float   toggle-resize-mode   exit-resize-mode
 #   send-to-desktop-1 to send-to-desktop-9   (send the focused window to Desktop N)
@@ -98,6 +99,8 @@ duration-ms = 120
 "mod1+r" = "toggle-resize-mode"
 "mod1+n" = "focus-next"
 "mod1+p" = "focus-previous"
+"mod2+n" = "move-next"
+"mod2+p" = "move-previous"
 "mod2+1" = "send-to-desktop-1"
 "mod2+2" = "send-to-desktop-2"
 "mod2+3" = "send-to-desktop-3"
