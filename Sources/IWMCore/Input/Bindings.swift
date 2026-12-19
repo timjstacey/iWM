@@ -111,6 +111,9 @@ public enum Action: Hashable, Sendable {
     case focusNext
     case focusPrevious
     case move(Direction)
+    /// Every window one place round the master and stack; the deck ignores it.
+    case moveNext
+    case movePrevious
     case resize(Direction)
     case toggleFullScreen
     case toggleLayout
@@ -122,7 +125,7 @@ public enum Action: Hashable, Sendable {
 
     /// Every action, for name lookup.
     private static let all: [Action] =
-        [Direction.allCases.map(focus), [focusNext, focusPrevious], Direction.allCases.map(move), Direction.allCases.map(resize),
+        [Direction.allCases.map(focus), [focusNext, focusPrevious], Direction.allCases.map(move), [moveNext, movePrevious], Direction.allCases.map(resize),
          [toggleFullScreen, toggleLayout, toggleFloat, toggleResizeMode, exitResizeMode], (1...9).map(sendToDesktop)].flatMap { $0 }
 
     /// The stable name used in config files, such as `focus-left` or `toggle-fullscreen`.
@@ -132,6 +135,8 @@ public enum Action: Hashable, Sendable {
         case .focusNext: return "focus-next"
         case .focusPrevious: return "focus-previous"
         case .move(let direction): return "move-\(direction.rawValue)"
+        case .moveNext: return "move-next"
+        case .movePrevious: return "move-previous"
         case .resize(let direction): return "resize-\(direction.rawValue)"
         case .toggleFullScreen: return "toggle-fullscreen"
         case .toggleLayout: return "toggle-layout"

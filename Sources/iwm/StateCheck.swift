@@ -12,44 +12,44 @@ struct CheckStep {
 /// differ only in their steps.
 @MainActor final class StateCheck {
 
-    /// Hyper+N advances, Hyper+M marks a mismatch. Neither is a binding default or a reserved chord.
-    static let advanceChord = KeyChord(0x2D, .hyper)
+    /// Hyper+G advances, Hyper+M marks a mismatch. Neither is a binding default or a reserved chord.
+    static let advanceChord = KeyChord(0x05, .hyper)
     static let mismatchChord = KeyChord(0x2E, .hyper)
 
     static let stateSteps: [CheckStep] = [
         CheckStep(
-            spoken: "Setup. Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper N.",
-            panel: "Setup: Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper+N for the first dump."),
+            spoken: "Setup. Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper G.",
+            panel: "Setup: Brave, VS Code and kitty open, windows on two Spaces of each display. Press Hyper+G for the first dump."),
         CheckStep(
-            spoken: "Open a new kitty window, then press Hyper N.",
-            panel: "Open a new kitty window (Cmd+N in kitty), then press Hyper+N."),
+            spoken: "Open a new kitty window, then press Hyper G.",
+            panel: "Open a new kitty window (Cmd+N in kitty), then press Hyper+G."),
         CheckStep(
-            spoken: "Close that kitty window, then press Hyper N.",
-            panel: "Close that kitty window, then press Hyper+N."),
+            spoken: "Close that kitty window, then press Hyper G.",
+            panel: "Close that kitty window, then press Hyper+G."),
         CheckStep(
-            spoken: "Open a new Brave window, then press Hyper N.",
-            panel: "Open a new Brave window (Cmd+N), then press Hyper+N."),
+            spoken: "Open a new Brave window, then press Hyper G.",
+            panel: "Open a new Brave window (Cmd+N), then press Hyper+G."),
         CheckStep(
-            spoken: "Hold the new Brave window's title bar, press Meh Right arrow, release, then press Hyper N.",
-            panel: "Hold the new Brave window's title bar and press Meh+→ (or Meh+2), release. Then press Hyper+N."),
+            spoken: "Hold the new Brave window's title bar, press Meh Right arrow, release, then press Hyper G.",
+            panel: "Hold the new Brave window's title bar and press Meh+→ (or Meh+2), release. Then press Hyper+G."),
         CheckStep(
-            spoken: "Switch Spaces with Meh 1 to 9 on each display and back, then press Hyper N.",
-            panel: "Switch Spaces with Meh+1–9 on each display and back, then press Hyper+N."),
+            spoken: "Switch Spaces with Meh 1 to 9 on each display and back, then press Hyper G.",
+            panel: "Switch Spaces with Meh+1–9 on each display and back, then press Hyper+G."),
         CheckStep(
-            spoken: "In VS Code open the Open dialog and leave it open, then press Hyper N.",
-            panel: "In VS Code open a dialog: File ▸ Open… (Cmd+O). Leave it open, press Hyper+N."),
+            spoken: "In VS Code open the Open dialog and leave it open, then press Hyper G.",
+            panel: "In VS Code open a dialog: File ▸ Open… (Cmd+O). Leave it open, press Hyper+G."),
         CheckStep(
-            spoken: "Close the dialog. Open the VS Code About window, then press Hyper N.",
-            panel: "Close the dialog. Open VS Code's About window (Code ▸ About Visual Studio Code), press Hyper+N."),
+            spoken: "Close the dialog. Open the VS Code About window, then press Hyper G.",
+            panel: "Close the dialog. Open VS Code's About window (Code ▸ About Visual Studio Code), press Hyper+G."),
         CheckStep(
-            spoken: "Close the About window. Minimise a VS Code window, then press Hyper N.",
-            panel: "Close the About window. Minimise a VS Code window (Cmd+M), press Hyper+N."),
+            spoken: "Close the About window. Minimise a VS Code window, then press Hyper G.",
+            panel: "Close the About window. Minimise a VS Code window (Cmd+M), press Hyper+G."),
         CheckStep(
-            spoken: "Restore it from the Dock, then press Hyper N.",
-            panel: "Restore it from the Dock, press Hyper+N."),
+            spoken: "Restore it from the Dock, then press Hyper G.",
+            panel: "Restore it from the Dock, press Hyper+G."),
         CheckStep(
-            spoken: "Quit kitty, then press Hyper N.",
-            panel: "Quit kitty (Cmd+Q), press Hyper+N."),
+            spoken: "Quit kitty, then press Hyper G.",
+            panel: "Quit kitty (Cmd+Q), press Hyper+G."),
         CheckStep(
             spoken: "Done. Quit iWM from the menu bar.",
             panel: "Done. Relaunch kitty if you like. Quit iWM from the menu bar."),
@@ -104,7 +104,7 @@ struct CheckStep {
         isShowingDump = true
         hud.hideStep()
         hud.showDump(text.isEmpty ? "Nothing tracked" : text)
-        speaker.speak("Dump shown. Compare with the screen. Press Hyper N for the next step.")
+        speaker.speak("Dump shown. Compare with the screen. Press Hyper G for the next step.")
     }
 }
 

@@ -178,6 +178,18 @@ public struct Workspaces: Equatable, Sendable {
         tiles[key]?.move(direction, viewport.orientation)
     }
 
+    /// Rotates the display's active tile's windows one place on round the master and stack.
+    public mutating func moveNext(on display: String) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.moveNext()
+    }
+
+    /// As `moveNext`, the other way round.
+    public mutating func movePrevious(on display: String) {
+        guard let (key, _) = activeKey(on: display) else { return }
+        tiles[key]?.movePrevious()
+    }
+
     /// Moves an edge of the display's active tile's focused window by 5% of the viewport. A step
     /// that moves no frame is taken again, up to `maxHiddenSteps` times, so weights or a ratio left
     /// past a minimum learned later are walked back at once; if no frame moves at all (a limit, a
