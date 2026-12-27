@@ -22,17 +22,21 @@ private func errors(_ text: String) -> [ConfigError] {
 private func lines(_ text: String) -> [Int] { errors(text).map(\.line) }
 private func kinds(_ text: String) -> [ConfigError.Kind] { errors(text).map(\.kind) }
 
-@Suite struct ToggleLayoutActionTests {
-    @Test func theActionIsNamedToggleLayout() {
-        #expect(Action.toggleLayout.name == "toggle-layout")
+@Suite struct CycleLayoutActionTests {
+    @Test func theActionIsNamedCycleLayout() {
+        #expect(Action.cycleLayout.name == "cycle-layout")
     }
 
     @Test func theNameRoundTrips() {
-        #expect(Action(name: "toggle-layout") == .toggleLayout)
+        #expect(Action(name: "cycle-layout") == .cycleLayout)
+    }
+
+    @Test func theOldNameToggleLayoutIsStillAccepted() {
+        #expect(Action(name: "toggle-layout") == .cycleLayout)
     }
 
     @Test func mod1DIsBoundToItByDefault() {
-        #expect(Config.default.bindings.contains(Binding(chord(KeyCode.d), .toggleLayout)))
+        #expect(Config.default.bindings.contains(Binding(chord(KeyCode.d), .cycleLayout)))
     }
 
     @Test func theDKeyCodeIsTheAnsiD() {
@@ -43,9 +47,10 @@ private func kinds(_ text: String) -> [ConfigError.Kind] { errors(text).map(\.ki
         #expect(KeyChord(name: "mod1+d", mod1: .meh, mod2: .hyper) == chord(KeyCode.d))
     }
 
-    @Test func aConfigCanBindItElsewhere() throws {
-        let config = try good("[bindings]\n\"mod2+d\" = \"toggle-layout\"\n")
-        #expect(config.bindings == [Binding(chord(KeyCode.d, .hyper), .toggleLayout)])
+    @Test(arguments: ["cycle-layout", "toggle-layout"])
+    func aConfigCanBindItElsewhere(name: String) throws {
+        let config = try good("[bindings]\n\"mod2+d\" = \"\(name)\"\n")
+        #expect(config.bindings == [Binding(chord(KeyCode.d, .hyper), .cycleLayout)])
     }
 }
 

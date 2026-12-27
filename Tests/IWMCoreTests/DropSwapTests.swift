@@ -102,7 +102,7 @@ private func dropOnto(_ ws: inout Workspaces, _ window: WindowID, _ onto: Window
 
     @Test func aDeckTileSnapsBack() {
         var ws = setup()
-        ws.toggleLayout(on: "A")
+        cycleToDeck(&ws, on: "A")
         let before = ws
         #expect(dropOnto(&ws, 2, 1) == .snapBack)
         #expect(ws == before)

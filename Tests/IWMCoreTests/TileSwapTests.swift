@@ -40,7 +40,7 @@ import IWMCore
 
     @Test func theDeckIsLeftUntouched() {
         var tile = tileOf([1, 2, 3])
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         let before = tile
         let swapped = tile.swap(2, with: 1)
         #expect(!swapped)

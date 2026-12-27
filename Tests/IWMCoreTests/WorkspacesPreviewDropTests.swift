@@ -144,7 +144,7 @@ private let portraitCases: [PreviewCase] = [
 
     @Test func aDeckTileHasNoPreview() {
         var ws = landscape()
-        ws.toggleLayout(on: "A")
+        cycleToDeck(&ws, on: "A")
         let old = CGRect(x: 16, y: 16, width: 968, height: 770)
         #expect(ws.previewDrop(4, from: old, to: shifted(old, by: EdgeShift(right: -100))) == nil)
     }

@@ -90,7 +90,7 @@ let lastStackCases = [
     @Test(arguments: [true, false])
     func theDeckIsWhollyUnchanged(forward: Bool) {
         var tile = tileOf([1, 2, 3])
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         let before = tile
         rotate(&tile, forward: forward)
         #expect(tile == before)
@@ -99,7 +99,7 @@ let lastStackCases = [
     @Test(arguments: [true, false])
     func aDeckWalkInProgressIsUnchanged(forward: Bool) {
         var tile = tileOf([1, 2, 3])
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         tile.focusPrevious()
         let before = tile
         rotate(&tile, forward: forward)

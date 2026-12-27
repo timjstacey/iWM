@@ -145,7 +145,7 @@ private func previous(_ tile: inout Tile) { tile.focusPrevious() }
     @Test func togglingTheLayoutClearsTheCycle() {
         var tile = abc()
         tile.focusPrevious()
-        tile.toggleLayout()
+        tile.cycleLayout()
         #expect(tile.cycle == nil)
     }
 

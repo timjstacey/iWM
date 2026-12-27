@@ -151,7 +151,7 @@ private let actionNames: [(Action, String)] = [
             Binding(chord(KeyCode.h, hyper), .move(.left)), Binding(chord(KeyCode.j, hyper), .move(.down)),
             Binding(chord(KeyCode.k, hyper), .move(.up)), Binding(chord(KeyCode.l, hyper), .move(.right)),
             Binding(chord(KeyCode.f), .toggleFullScreen), Binding(chord(KeyCode.t), .toggleFloat),
-            Binding(chord(KeyCode.r), .toggleResizeMode), Binding(chord(KeyCode.d), .toggleLayout),
+            Binding(chord(KeyCode.r), .toggleResizeMode), Binding(chord(KeyCode.d), .cycleLayout),
             Binding(chord(0x2D), .focusNext), Binding(chord(0x23), .focusPrevious),
             Binding(chord(0x2D, hyper), .moveNext), Binding(chord(0x23, hyper), .movePrevious),
         ]

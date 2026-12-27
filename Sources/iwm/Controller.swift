@@ -42,6 +42,9 @@ import IWMCore
     private var isPaused = false
     private var wantsPause = false
     private var isAdopted = false
+    /// Spaces whose deck depth order is still to be read from the screen: not on it at adoption, or
+    /// when the stack limit made them master-deck.
+    private var unorderedSpaces: Set<SpaceKey> = []
     /// A display signal came and `displaysChanged` has not: queued writes were cancelled and flushes wait.
     private var isDisplayChangeOpen = false
     /// A display change `displaysChanged` saw that no flush has applied yet.
@@ -58,6 +61,9 @@ import IWMCore
     private var ownFocus: (wid: WindowID, until: Double)?
     /// A focus change that came while intents were buffered; applied after the flush.
     private var pendingFocus: WindowID?
+    /// A macOS focus change in a deck, kept from the tiles while the button is down or the window's
+    /// drop is outstanding: applying it would re-lay the deck under the drag (see `applyFocus`).
+    private var heldFocus: WindowID?
     /// Windows to centre once the flush that takes them out of their tile has written.
     private var pendingCentres: Set<WindowID> = []
     /// The latest hotkey action that came while intents were buffered or a transition was open.
@@ -95,6 +101,8 @@ import IWMCore
     private var dragged: Set<WindowID> = []
     /// The real frames of dragged windows after the release, applied by the next flush.
     private var pendingDrops: [WindowID: CGRect] = [:]
+    /// Dropped windows whose frame is being read from AX.
+    private var dropReads: Set<WindowID> = []
     /// The window each pending drop swaps with: the one under the cursor at the release, recorded only
     /// when exactly one window was dropped. Cleared with the drop's `pendingDrops` entry.
     private var dropTargets: [WindowID: WindowID] = [:]
@@ -156,6 +164,7 @@ import IWMCore
         defer { if wantsPause { pause() } }
         buffer = Self.adoptionBuffer
         workspaces.defaultLayout = config.layout
+        workspaces.stackLimit = config.stackLimit
         readDisplays()
         let names = displays.map { "\($0.uuid) \($0.viewport.frame)" }.joined(separator: "; ")
         log("controller started: \(names)")
@@ -286,18 +295,38 @@ import IWMCore
         if applyFocus(wid) { write() }
     }
 
-    /// Focuses the window if it is in an active tile; true when the tile changed.
+    /// Focuses the window if it is in an active tile; true when the tile changed. In a deck it is
+    /// held instead while `isDragPending`. Any focus change but an echo replaces the held one.
     private func applyFocus(_ wid: WindowID) -> Bool {
-        guard let key = workspaces.space(of: wid), workspaces.activeSpace(on: key.display) == key.space,
-            workspaces.tile(key)?.focused != wid
-        else { return false }
+        guard let key = activeKey(of: wid), let tile = workspaces.tile(key), tile.focused != wid else {
+            heldFocus = nil
+            return false
+        }
         if let own = ownFocus, Self.now < own.until, wid != own.wid {
             log("focus echo of \(wid.raw) ignored")
             recheckFocus(at: own.until)
             return false
         }
+        heldFocus = nil
+        if tile.layout != .masterStack, isDragPending(wid) {
+            heldFocus = wid
+            watchMouse()
+            return false
+        }
         workspaces.focus(wid)
         return true
+    }
+
+    /// The button is down, or the window was dragged and its drop is not applied yet.
+    private func isDragPending(_ wid: WindowID) -> Bool {
+        Self.isMouseDown || dragged.contains(wid) || dropReads.contains(wid) || pendingDrops[wid] != nil
+    }
+
+    /// Takes the held focus through `focused` again, which holds it on if its drag is not over. A
+    /// newer focus still waiting for the flush wins.
+    private func releaseHeldFocus() {
+        guard let wid = heldFocus, pendingFocus == nil else { return }
+        focused(wid)
     }
 
     /// A focus change ignored as an echo may have been a real click: look again once the echo window ends.
@@ -317,7 +346,8 @@ import IWMCore
         writer.cancelAll()
         stopAnimations()
         isDisplayChangeOpen = true
-        if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset), displays) { sawDisplaySetChange = true }
+        heldFocus = nil
+        if !DisplayInfo.sameGeometry(DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset, masterDeckOffset: config.masterDeckOffset), displays) { sawDisplaySetChange = true }
         if resizeMode.exit() { resizeModeChanged("display change") }
         endCycleWatch()  // its display link may stop with its screen
         updateBorders()
@@ -371,16 +401,17 @@ import IWMCore
     /// H/J/K/L follow the mode, not the table: the table swap lags a turn behind a toggle.
     private func run(_ action: Action) {
         guard !isReadingFront else { return queuedActions.append(action) }
+        heldFocus = nil
         switch action {
         case .focus(let direction) where resizeMode.isOn: resize(direction)
         case .resize(let direction) where !resizeMode.isOn: moveFocus { workspaces.focus(direction, on: $0) }
         case .focus(let direction): moveFocus { workspaces.focus(direction, on: $0) }
         case .focusNext: moveFocus { workspaces.focusNext(on: $0) }
         case .focusPrevious: moveFocus { workspaces.focusPrevious(on: $0) }
-        case .move(let direction): changeTile { workspaces.move(direction, on: $0) }
+        case .move(let direction): moveWindow(direction)
         case .moveNext: changeTile { workspaces.moveNext(on: $0) }
         case .movePrevious: changeTile { workspaces.movePrevious(on: $0) }
-        case .toggleLayout: changeTile { workspaces.toggleLayout(on: $0, frontToBack: managedFrontToBack()) }
+        case .cycleLayout: changeTile { workspaces.cycleLayout(on: $0, frontToBack: managedFrontToBack()) }
         case .resize(let direction): resize(direction)
         case .exitResizeMode: if resizeMode.exit() { resizeModeChanged("escape") }
         case .toggleFullScreen, .toggleFloat, .toggleResizeMode, .sendToDesktop: runWithFrontWindow(action)
@@ -413,7 +444,7 @@ import IWMCore
         case .toggleFloat: toggleFloat(front)
         case .toggleResizeMode: toggleResizeMode(front)
         case .sendToDesktop(let number): sendToDesktop(number, front)
-        case .focus, .focusNext, .focusPrevious, .move, .moveNext, .movePrevious, .resize, .toggleLayout, .exitResizeMode: break
+        case .focus, .focusNext, .focusPrevious, .move, .moveNext, .movePrevious, .resize, .cycleLayout, .exitResizeMode: break
         }
     }
 
@@ -430,17 +461,19 @@ import IWMCore
     }
 
     /// Takes a new config: the borders are recoloured (and rebuilt if the width changed), the layout
-    /// of new Spaces is the new default, and a new gap or deck offset lays every active tile out
-    /// again. While paused or during a display change they wait: resume and `displaysChanged` read
-    /// the displays with them.
+    /// of new Spaces is the new default, and a new gap, deck offset or stack limit lays every active
+    /// tile out again. While paused or during a display change they wait: resume and
+    /// `displaysChanged` read the displays with them.
     func apply(_ new: Config) {
-        let oldGap = config.gap, oldOffset = config.deckOffset
+        let old = config
         config = new
         workspaces.defaultLayout = new.layout
+        workspaces.stackLimit = new.stackLimit
         if !new.animation.enabled { finishAnimations() }
         updateBorders()
-        guard isStarted, !isPaused, !isDisplayChangeOpen, new.gap != oldGap || new.deckOffset != oldOffset
-        else { return }
+        let isLaidOutAnew = new.gap != old.gap || new.deckOffset != old.deckOffset
+            || new.masterDeckOffset != old.masterDeckOffset || new.stackLimit != old.stackLimit
+        guard isStarted, !isPaused, !isDisplayChangeOpen, isLaidOutAnew else { return }
         readDisplays()
         // Buffered intents (adoption, or just after Resume) keep their quiet window; that flush writes
         // the new layout. With nothing buffered and adopted, write now.
@@ -465,7 +498,9 @@ import IWMCore
         stopAnimations()
         endCycleWatch()
         pendingDrops.removeAll()
+        dropReads.removeAll()
         dropTargets.removeAll()
+        heldFocus = nil
         landed.removeAll()
         queuedActions.removeAll()
         heldActions.removeAll()
@@ -482,10 +517,12 @@ import IWMCore
         log("controller paused")
     }
 
-    /// An empty model whose new tiles take the configured layout.
+    /// An empty model whose new tiles take the configured layout, under the configured stack limit.
     private func newWorkspaces() {
         workspaces = Workspaces()
+        unorderedSpaces.removeAll()
         workspaces.defaultLayout = config.layout
+        workspaces.stackLimit = config.stackLimit
     }
 
     /// Starts again from nothing: the Registry's placements are adopted as at launch.
@@ -590,19 +627,29 @@ import IWMCore
         let spaceChanges = isAdopted && displayChange == nil ? Self.activeSpaceChanges(in: intents) : []
         let isAdopting = !isAdopted && intents.contains { if case .insert = $0 { return true } else { return false } }
         if isAdopting { intents = adoptionOrdered(intents) }
-        let closeFocus = applyClosing(intents, isPlain: isAdopting || displayChange != nil)
+        var closeFocus = applyClosing(intents, isPlain: isAdopting || displayChange != nil)
+        // A window that opened in the same batch has taken the tile's focus and keeps it. Else the
+        // close stands over macOS's own choice of another window of that tile.
+        if let wid = closeFocus, !isTileFocus(wid) { closeFocus = nil }
+        if let wid = closeFocus, let other = pendingFocus, other != wid, workspaces.space(of: other) == workspaces.space(of: wid) {
+            pendingFocus = nil
+        }
         if isAdopting { adopt() }
+        orderUnreadSpaces()
         if let wid = pendingFocus {
             pendingFocus = nil
             _ = applyFocus(wid)
         }
         let drops = applyDrops()
+        if let wid = heldFocus { _ = applyFocus(wid) }
         floatTooWideWindows()
         forgetWindowsOutsideTiles()
         exitResizeModeIfWindowLeft()
         let ops = write()
         finishDrops(drops)
-        if let closeFocus { focusWindow(closeFocus) }
+        focusAfterDrops(drops)
+        // A drop that changed the tile's focus wins.
+        if let closeFocus, isTileFocus(closeFocus) { focusWindow(closeFocus) }
         writeCentres()
         if let displayChange { log("display change: \(displayChange.isChanged ? "changed" : "unchanged") \(displays.map(\.uuid)), \(ops) ops") }
         if !batch.isEmpty { log("flush: \(batch.count) buffered -> \(intents.count) intents, \(ops) ops \(intents)") }
@@ -615,8 +662,14 @@ import IWMCore
         focusAfterSpaceSwitch(spaceChanges)
     }
 
+    /// True when the window is in a tile, as its focused window.
+    private func isTileFocus(_ wid: WindowID) -> Bool {
+        workspaces.space(of: wid).flatMap { workspaces.tile($0) }?.focused == wid
+    }
+
     /// Applies the intents. A removal of a window that is closed or minimised (gone from the registry,
-    /// or minimised) returns the deck window to focus once written, if it was the front of its tile.
+    /// or minimised) returns the window to focus once written, if it was the focused one of a deck or
+    /// master-deck tile.
     /// `isPlain` applies them all as they are (adoption and display changes are not closes).
     private func applyClosing(_ intents: [LayoutIntent], isPlain: Bool) -> WindowID? {
         guard !isPlain else { workspaces.apply(intents); return nil }
@@ -718,8 +771,25 @@ import IWMCore
         buffer.cap = Self.cap
         let ordered = managedFrontToBack()
         workspaces.orderRecency(frontToBack: ordered)
+        unorderedSpaces = Set(workspaces.allTiles.map(\.key).filter { workspaces.activeSpace(on: $0.display) != $0.space })
         let front = ordered.first
         log("adopted \(pids.count) windows, focus \(front.map { String($0.raw) } ?? "-")")
+    }
+
+    /// Orders each active Space still unread from what is on screen. One with none of its windows
+    /// listed yet waits for a later flush.
+    private func orderUnreadSpaces() {
+        unorderedSpaces = unorderedSpaces.filter { workspaces.tile($0) != nil }
+        let due = unorderedSpaces.filter { workspaces.activeSpace(on: $0.display) == $0.space }
+        guard !due.isEmpty else { return }
+        let ordered = managedFrontToBack()
+        for key in due {
+            guard let tile = workspaces.tile(key), ordered.contains(where: tile.contains) else { continue }
+            workspaces.orderRecency(of: key, frontToBack: ordered)
+            unorderedSpaces.remove(key)
+            let focus = workspaces.tile(key)?.focused.map { String($0.raw) } ?? "-"
+            log("ordered display \(key.display) space \(key.space) from the screen, focus \(focus)")
+        }
     }
 
     /// The on-screen windows that are in a tile, front to back (WindowServer's order).
@@ -771,6 +841,60 @@ import IWMCore
         guard let display = focusedDisplay() else { return }
         change(display)
         write()
+    }
+
+    /// Moves the focused window of the display under it and writes; a swap that sent the master into
+    /// the deck also raises it there. A floating window that had the focus gets it back.
+    private func moveWindow(_ direction: Direction) {
+        guard let display = focusedDisplay() else { return }
+        let floating = tracker.registry.focused.flatMap { workspaces.space(of: $0) == nil ? $0 : nil }
+        let old = workspaces.move(direction, on: display)
+        write()
+        guard let old, let space = workspaces.activeSpace(on: display),
+            let front = workspaces.tile(SpaceKey(display: display, space: space))?.focused
+        else { return }
+        raise(old, behind: front, refocusing: floating ?? front)
+    }
+
+    /// A drop that swapped a deck window into the master leaves the old master to be raised; one
+    /// that sent the master into a deck, or a window to another display's deck, may leave the dropped
+    /// window to be focused.
+    private func focusAfterDrops(_ drops: [(wid: WindowID, result: DropResult)]) {
+        for (wid, result) in drops {
+            switch result {
+            case .swapped: focusAfterSwap(wid)
+            case .moved: focusDroppedIntoDeck(wid)
+            case .unchanged, .snapBack, .resized: break
+            }
+        }
+    }
+
+    private func focusAfterSwap(_ wid: WindowID) {
+        guard let display = workspaces.space(of: wid)?.display else { return }
+        guard let old = workspaces.raiseAfterSwap(on: display) else { return focusDroppedIntoDeck(wid) }
+        raise(old, behind: wid, refocusing: wid)
+    }
+
+    /// Focuses a window dropped into a deck as its front if macOS has not: a Cmd-drag moves a window
+    /// without focusing or raising it, and it has to be in front as the tile has it.
+    private func focusDroppedIntoDeck(_ wid: WindowID) {
+        guard tracker.registry.focused != wid, let key = activeKey(of: wid), let tile = workspaces.tile(key),
+            tile.focused == wid, tile.layout == .deck || (tile.layout == .masterDeck && tile.deckFront == wid)
+        else { return }
+        focusWindow(wid)
+    }
+
+    /// Raises `old`, then focuses `window`: `front`, which puts `old` directly behind it, or the
+    /// floating window that had the focus. Nothing unless `front` is the focused window of a tile on
+    /// an active Space.
+    private func raise(_ old: WindowID, behind front: WindowID, refocusing window: WindowID) {
+        guard let key = activeKey(of: front), workspaces.tile(key)?.focused == front,
+            let element = tracker.element(of: old), let pid = pid(of: old)
+        else { return }
+        // Before the raise: a window of the focused app takes the focus, which must count as an echo.
+        ownFocus = (window, Self.now + Self.focusEchoWindow)
+        writer.raise(WindowElement(element: element), pid: pid)
+        focusWindow(window)
     }
 
     /// Fills the display with the front window, or puts it back; a window that now fills the
@@ -981,6 +1105,7 @@ import IWMCore
     }
 
     private func focusWindow(_ wid: WindowID) {
+        heldFocus = nil
         guard let element = tracker.element(of: wid), let pid = pids[wid] ?? tracker.registry.windows[wid]?.pid else { return }
         ownFocus = (wid, Self.now + Self.focusEchoWindow)
         writer.focus(WindowElement(element: element), pid: pid)
@@ -989,13 +1114,14 @@ import IWMCore
     // MARK: Writing
 
     private func readDisplays() {
-        displays = DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset)
+        displays = DisplayInfo.current(gap: config.gap, deckOffset: config.deckOffset, masterDeckOffset: config.masterDeckOffset)
         for display in displays { workspaces.setViewport(display.viewport, for: display.uuid) }
     }
 
     /// Writes every tile's difference from the cache, inactive Spaces included; returns the number of ops.
     @discardableResult
     private func write() -> Int {
+        applyStackLimit()
         offSpaceWritten = offSpaceWritten.filter { workspaces.space(of: $0) != nil }
         var targets: [WindowID: Target] = [:]
         var offSpace: Set<WindowID> = []
@@ -1022,6 +1148,31 @@ import IWMCore
         beginAnimations(moves)
         updateBorders()
         return ops.count
+    }
+
+    /// Switches the Spaces whose stack crossed the limit since the last write, and logs them.
+    private func applyStackLimit() {
+        let changed = workspaces.applyStackLimit()
+        for key in changed {
+            guard let tile = workspaces.tile(key) else { continue }
+            log("stack limit \(config.stackLimit): display \(key.display) space \(key.space) now \(name(of: tile.layout))")
+        }
+        orderNewDecks(changed.filter { workspaces.tile($0)?.layout == .masterDeck })
+    }
+
+    /// Takes the depth of tiles that just became master-deck from the screen, keeping their focus. A
+    /// Space that is not active is left for `orderUnreadSpaces`.
+    private func orderNewDecks(_ keys: [SpaceKey]) {
+        let active = keys.filter { workspaces.activeSpace(on: $0.display) == $0.space }
+        unorderedSpaces.formUnion(Set(keys).subtracting(active))
+        guard !active.isEmpty else { return }
+        let ordered = managedFrontToBack()
+        for key in active {
+            let focused = workspaces.tile(key)?.focused
+            workspaces.orderRecency(of: key, frontToBack: ordered)
+            guard let focused, workspaces.tile(key)?.focused != focused else { continue }
+            workspaces.focus(focused)
+        }
     }
 
     // MARK: Borders
@@ -1168,6 +1319,8 @@ import IWMCore
         let dropsWritten = Set(pendingDrops.keys).intersection(written)
         guard !dropsWritten.isEmpty else { return }
         for wid in dropsWritten { pendingDrops[wid] = nil }
+        // The drop that would have released the held focus is gone: the watcher releases it.
+        if heldFocus.map(dropsWritten.contains) == true { watchMouse() }
         let hidden = dropsWritten.intersection(dragHidden).subtracting(awaitingWrite)
         if !hidden.isEmpty { showBorders(of: hidden) }
     }
@@ -1208,8 +1361,8 @@ import IWMCore
     }
 
     /// Waits for the button to come up, then serves its clients: the borders hidden during the
-    /// drag that have no drop come back at once, and the dragged and rewritten windows are served
-    /// after the settle. A new drag at any point goes back to waiting. Runs again while there is more.
+    /// drag that have no drop come back at once, a held focus with no drag behind it is applied,
+    /// and the dragged and rewritten windows are served after the settle. A new drag at any point goes back to waiting. Runs again while there is more.
     private func watchUntilReleased() async {
         while !Task.isCancelled {
             while !Task.isCancelled, Self.isMouseDown { try? await Task.sleep(for: .seconds(Self.dragPoll)) }
@@ -1219,7 +1372,11 @@ import IWMCore
             let release = Release(
                 candidates: WindowUnderCursor.candidates(), dragged: dragged, mouseDowns: Self.leftMouseDowns)
             showDraggedBorders()
+            releaseHeldFocus()
             if !writtenDuringDrag.isEmpty || !dragged.isEmpty, await !serveRelease(release) { continue }
+            guard !Task.isCancelled else { return }
+            // Again for a drag that ended with no drop: nothing read, or the window written instead.
+            releaseHeldFocus()
             if writtenDuringDrag.isEmpty, dragged.isEmpty { return }
         }
     }
@@ -1304,6 +1461,7 @@ import IWMCore
     private func readDroppedFrameFromAX(_ wid: WindowID) -> Bool {
         guard let element = tracker.element(of: wid), let pid = pid(of: wid) else { return false }
         let window = WindowElement(element: element)
+        dropReads.insert(wid)
         queues.read(pid: pid, { AXWindow.frame(window.element) }) { [weak self] got in
             self?.droppedFrameRead(wid, got: got)
         }
@@ -1311,10 +1469,12 @@ import IWMCore
     }
 
     private func droppedFrameRead(_ wid: WindowID, got: CGRect?) {
+        dropReads.remove(wid)
         guard !isPaused else { return }
         guard let got, activeKey(of: wid) != nil else {
             dropTargets[wid] = nil
-            return showBorders(of: [wid])
+            showBorders(of: [wid])
+            return releaseHeldFocus()
         }
         pendingDrops[wid] = got
         flushUnlessBuffered()
@@ -1856,10 +2016,27 @@ import IWMCore
 
     // MARK: Dump
 
-    /// `master-stack`, or `deck` with its windows front to back.
+    /// The layout as the config names it.
+    private func name(of layout: LayoutKind) -> String {
+        switch layout {
+        case .masterStack: return "master-stack"
+        case .masterDeck: return "master-deck"
+        case .deck: return "deck"
+        }
+    }
+
+    /// The layout's name; for a deck, with its windows front to back, and whether the stack limit
+    /// made it one.
     private func layoutLine(of tile: Tile) -> String {
-        guard tile.layout == .deck else { return "master-stack" }
-        return "deck, front to back: " + tile.recency.map { String($0.raw) }.joined(separator: " ")
+        func ids(_ windows: [WindowID]) -> String { windows.map { String($0.raw) }.joined(separator: " ") }
+        let name = name(of: tile.layout)
+        switch tile.layout {
+        case .masterStack: return name
+        case .masterDeck:
+            let deck = ids(tile.recency.filter { $0 != tile.master })
+            return "\(name), deck front to back: \(deck)" + (tile.isAutoDeck ? " (stack limit)" : "")
+        case .deck: return "\(name), front to back: " + ids(tile.recency)
+        }
     }
 
     private func tileLines(key: SpaceKey) -> [String] {

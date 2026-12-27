@@ -15,7 +15,7 @@ private func recencyTile(_ ids: [WindowID]) -> Tile {
         tile.remove(1)
         #expect(tile.focused == 2)
         #expect(tile.recency.first == tile.focused)
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         tile.focus(.up, .landscape)
         #expect(tile.focused != 2)
     }
@@ -26,7 +26,7 @@ private func recencyTile(_ ids: [WindowID]) -> Tile {
         tile.remove(3)
         #expect(tile.focused == 4)
         #expect(tile.recency.first == tile.focused)
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         tile.focus(.up, .landscape)
         #expect(tile.focused != 4)
     }

@@ -1,8 +1,8 @@
 # iWM
 
-A small macOS window manager that tiles in a master and stack layout: each native Space on each
-display holds one master window and a stack of the others, and keyboard shortcuts move focus and
-swap or move windows. It runs with SIP on and needs only the Accessibility permission.
+A small macOS window manager that tiles each native Space on each display in one of three layouts:
+a master window and a stack of the others, a master window and a deck of the others, or a single
+deck. Keyboard shortcuts move focus and swap or move windows. It runs with SIP on and needs only the Accessibility permission.
 
 ## Requirements
 - macOS 26 or later (developed on macOS 27.2.1, Apple Silicon), Xcode with Swift 6.2+.
@@ -79,9 +79,12 @@ its default, the chord and action names, and the value ranges. `--config <path>`
 list (System Settings and Calculator), and "Reload config" applies it to windows already open. Find
 an app's ID with `/Applications/iWM.app/Contents/MacOS/iwm --list-apps` (see Run).
 
-`layout` sets whether a Space iWM sees for the first time starts as master and stack or as a deck
-(windows layered on top of each other, the focused one in front), and `[deck]` sets how far each
-window behind the front one is shifted. `toggle-layout` (Meh+D) switches the active Space.
+`layout` sets how a Space iWM sees for the first time starts: `master-stack`, `master-deck` (master
+left and deck right, or master on top and deck below in portrait) or `deck`. A deck layers its
+windows on top of each other, the focused one in front; `[deck]` and `[master-deck]` set how far
+each window behind the front one is shifted. `stack-limit` switches a `master-stack` Space to
+`master-deck` while its stack holds more windows than that. `cycle-layout` (Meh+D) moves the active
+Space round the three layouts.
 
 Bindings use two named modifiers, `mod1` and `mod2`. They default to Meh (Ctrl+Option+Shift) and
 Hyper (Meh+Cmd) and can be set to other modifier lists in the config. Karabiner-Elements mapping

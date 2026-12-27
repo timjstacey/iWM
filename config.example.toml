@@ -21,10 +21,19 @@
 #   focus-left   focus-down   focus-up   focus-right
 #   focus-next   focus-previous   (in the deck, focus-down and focus-up are these two)
 #   move-left    move-down    move-up    move-right
-#   move-next    move-previous   (rotate every window one place round the master and stack; not in the deck)
+#   move-next    move-previous   (rotate every window one place round the master and stack or deck; not in "deck")
 #   resize-left  resize-down  resize-up  resize-right
-#   toggle-fullscreen   toggle-layout   toggle-float   toggle-resize-mode   exit-resize-mode
+#   toggle-fullscreen   cycle-layout   toggle-float   toggle-resize-mode   exit-resize-mode
 #   send-to-desktop-1 to send-to-desktop-9   (send the focused window to Desktop N)
+# cycle-layout goes master-stack, master-deck, deck; its old name, toggle-layout, still works.
+#
+# In "master-deck" (master left and deck right; in portrait, master on top and deck below):
+#   focus-left goes from the deck to the master, focus-right from the master to the front of the deck.
+#   focus-down and focus-up walk the deck. In portrait, focus-down on the master goes to the deck.
+#   focus-next and focus-previous go round the master and every deck window.
+#   move-left swaps a deck window with the master, move-right the master with the front of the deck.
+#   move-up and move-down do nothing.
+#   resize-left and resize-right move the split (in portrait, resize-up and resize-down).
 
 # The two modifier sets the default bindings use, written as modifier names joined by "+" with no
 # key: ctrl, opt, shift, cmd, meh, hyper. Each needs ctrl or cmd, and the two must differ.
@@ -36,10 +45,18 @@ mod2 = "hyper"
 # Points between windows and at the edges of the visible frame, 0 to 64.
 gap = 10
 
-# Layout for a Space iWM sees for the first time: "master-stack" or "deck". The deck layers every
-# window on top of the others, the focused one in front. toggle-layout switches the active Space of
-# the display under the focused window, while iWM runs. "Reload config" changes new Spaces only.
+# Layout for a Space iWM sees for the first time: "master-stack", "master-deck" or "deck".
+# "master-stack" is a master window beside a stack of the others. "master-deck" keeps the master
+# and layers the others in a deck beside it. "deck" layers every window, the focused one in front.
+# cycle-layout changes the active Space of the display under the focused window, while iWM runs.
+# "Reload config" changes new Spaces only.
 layout = "master-stack"
+
+# The most windows in the stack, not counting the master, before a "master-stack" Space switches to
+# "master-deck": 0 to 99, 0 never switches. It switches back when the stack is no longer over the
+# limit, if iWM made the switch. A layout you pick yourself stays until the stack next crosses the
+# limit. "Reload config" with a new limit can switch open Spaces at once.
+stack-limit = 0
 
 # Centre a window on its display when it first floats: apps on the floating list, windows with no
 # zoom button, windows that refuse a resize, windows assigned to All Desktops, and windows floated
@@ -77,6 +94,12 @@ during-drag = "follow"
 offset-x = 0
 offset-y = 0
 
+[master-deck]
+# The same for the deck of the "master-deck" layout, 0 to 64. The shift stops growing once the
+# offsets reach a quarter of the deck's area. "Reload config" lays these out again too.
+offset-x = 0
+offset-y = 30
+
 [animation]
 # Eases tile moves and resizes (relayout, move, open, close, deck) over a short time. Off by
 # default. Never animates while System Settings > Accessibility > Reduce Motion is on.
@@ -94,7 +117,7 @@ duration-ms = 120
 "mod2+k" = "move-up"
 "mod2+l" = "move-right"
 "mod1+f" = "toggle-fullscreen"
-"mod1+d" = "toggle-layout"
+"mod1+d" = "cycle-layout"
 "mod1+t" = "toggle-float"
 "mod1+r" = "toggle-resize-mode"
 "mod1+n" = "focus-next"

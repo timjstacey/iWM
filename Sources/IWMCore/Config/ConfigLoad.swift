@@ -47,7 +47,7 @@ public struct ConfigError: Error, Equatable, Sendable, CustomStringConvertible {
         case .reservedChord(let chord): return "\(chord) is reserved for switching Spaces"
         case .duplicateChord(let chord): return "\(chord) is bound twice in one table"
         case .noModifier(let chord): return "\(chord) needs ctrl or cmd in [bindings] (other keys type characters); bare keys are for [resize-bindings]"
-        case .unknownLayout(let value): return "layout \"\(value)\" is not \"master-stack\" or \"deck\""
+        case .unknownLayout(let value): return "layout \"\(value)\" is not \"master-stack\", \"master-deck\" or \"deck\""
         case .unknownDragMode(let value): return "borders.during-drag \"\(value)\" is not \"hide\", \"neighbours\" or \"follow\""
         case .badColour(let value): return "colour \"\(value)\" is not #rrggbb"
         case .outOfRange(let key, let value, let range):
@@ -127,6 +127,7 @@ extension Config {
     private static let gapRange: ClosedRange<Double> = 0...64
     private static let widthRange: ClosedRange<Double> = 1...16
     private static let durationRange: ClosedRange<Double> = 50...500
+    private static let stackLimitRange: ClosedRange<Double> = 0...99
 
     /// Reads a config file's text on top of the defaults.
     public static func load(text: String) -> Result<Config, ConfigErrors> {
@@ -150,7 +151,8 @@ extension Config {
 
     fileprivate static func range(of key: String) -> ClosedRange<Double> {
         if key == "animation.duration-ms" { return durationRange }
-        return key == "gap" || key.hasPrefix("deck.") ? gapRange : widthRange
+        if key == "stack-limit" { return stackLimitRange }
+        return key == "gap" || key.hasPrefix("deck.") || key.hasPrefix("master-deck.") ? gapRange : widthRange
     }
 }
 
@@ -175,12 +177,13 @@ private struct ConfigLoader {
         switch entry.key {
         case "gap": if let gap = number(entry, key: "gap") { config.gap = CGFloat(gap) }
         case "layout": if let layout = layoutKind(entry) { config.layout = layout }
+        case "stack-limit": if let limit = wholeNumber(entry, key: "stack-limit") { config.stackLimit = limit }
         case "centre-floating": if let centre = bool(entry, key: "centre-floating") { config.centreFloating = centre }
         case "live-resize": if let live = bool(entry, key: "live-resize") { config.liveResize = live }
         case "floating-apps": if let apps = bundleIDs(entry) { config.floatingApps = apps }
         case "mod1": if let mods = modifiers(entry, key: "mod1") { config.mod1 = mods }
         case "mod2": if let mods = modifiers(entry, key: "mod2") { config.mod2 = mods }
-        case "borders", "deck", "animation", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
+        case "borders", "deck", "master-deck", "animation", "bindings", "resize-bindings": fail(entry.line, .wrongType(key: entry.key, expected: .table))
         default: fail(entry.line, .unknownKey(entry.key))
         }
     }
@@ -188,12 +191,14 @@ private struct ConfigLoader {
     private mutating func readTable(_ table: TOMLTable) {
         switch table.name {
         case "borders": readBorders(table.entries)
-        case "deck": readDeck(table.entries)
+        case "deck": readOffsets(table.entries, table: table.name, into: \.deckOffset)
+        case "master-deck": readOffsets(table.entries, table: table.name, into: \.masterDeckOffset)
         case "animation": readAnimation(table.entries)
         case "bindings": if let bindings = bindings(table, .main) { config.bindings = bindings }
         case "resize-bindings": if let bindings = bindings(table, .resize) { config.resizeBindings = bindings }
         case "layout": fail(table.line, .wrongType(key: "layout", expected: .string))
         case "gap": fail(table.line, .wrongType(key: "gap", expected: .number))
+        case "stack-limit": fail(table.line, .wrongType(key: "stack-limit", expected: .number))
         case "centre-floating": fail(table.line, .wrongType(key: "centre-floating", expected: .boolean))
         case "live-resize": fail(table.line, .wrongType(key: "live-resize", expected: .boolean))
         case "floating-apps": fail(table.line, .wrongType(key: "floating-apps", expected: .array))
@@ -211,6 +216,7 @@ private struct ConfigLoader {
         }
         switch text {
         case "master-stack": return .masterStack
+        case "master-deck": return .masterDeck
         case "deck": return .deck
         default:
             fail(entry.line, .unknownLayout(text))
@@ -218,12 +224,13 @@ private struct ConfigLoader {
         }
     }
 
-    private mutating func readDeck(_ entries: [TOMLEntry]) {
+    /// A deck table's `offset-x` and `offset-y`.
+    private mutating func readOffsets(_ entries: [TOMLEntry], table: String, into offset: WritableKeyPath<Config, CGSize>) {
         for entry in entries {
-            let key = "deck.\(entry.key)"
+            let key = "\(table).\(entry.key)"
             switch entry.key {
-            case "offset-x": if let x = number(entry, key: key) { config.deckOffset.width = CGFloat(x) }
-            case "offset-y": if let y = number(entry, key: key) { config.deckOffset.height = CGFloat(y) }
+            case "offset-x": if let x = number(entry, key: key) { config[keyPath: offset].width = CGFloat(x) }
+            case "offset-y": if let y = number(entry, key: key) { config[keyPath: offset].height = CGFloat(y) }
             default: fail(entry.line, .unknownKey(key))
             }
         }
