@@ -107,16 +107,17 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// Things a hotkey can do.
 public enum Action: Hashable, Sendable {
     case focus(Direction)
-    /// The next window in the cycle: the master/stack ring, or the deck walk.
+    /// The next window in the cycle: the ring (master, then stack), or the deck walk.
     case focusNext
     case focusPrevious
     case move(Direction)
-    /// Every window one place round the master and stack; the deck ignores it.
+    /// Every window one place round the master and stack (or deck); the full deck ignores it.
     case moveNext
     case movePrevious
     case resize(Direction)
     case toggleFullScreen
-    case toggleLayout
+    /// Master/stack, then master-deck, then the deck.
+    case cycleLayout
     case toggleFloat
     case toggleResizeMode
     case exitResizeMode
@@ -126,7 +127,7 @@ public enum Action: Hashable, Sendable {
     /// Every action, for name lookup.
     private static let all: [Action] =
         [Direction.allCases.map(focus), [focusNext, focusPrevious], Direction.allCases.map(move), [moveNext, movePrevious], Direction.allCases.map(resize),
-         [toggleFullScreen, toggleLayout, toggleFloat, toggleResizeMode, exitResizeMode], (1...9).map(sendToDesktop)].flatMap { $0 }
+         [toggleFullScreen, cycleLayout, toggleFloat, toggleResizeMode, exitResizeMode], (1...9).map(sendToDesktop)].flatMap { $0 }
 
     /// The stable name used in config files, such as `focus-left` or `toggle-fullscreen`.
     public var name: String {
@@ -139,7 +140,7 @@ public enum Action: Hashable, Sendable {
         case .movePrevious: return "move-previous"
         case .resize(let direction): return "resize-\(direction.rawValue)"
         case .toggleFullScreen: return "toggle-fullscreen"
-        case .toggleLayout: return "toggle-layout"
+        case .cycleLayout: return "cycle-layout"
         case .toggleFloat: return "toggle-float"
         case .toggleResizeMode: return "toggle-resize-mode"
         case .exitResizeMode: return "exit-resize-mode"
@@ -147,9 +148,12 @@ public enum Action: Hashable, Sendable {
         }
     }
 
-    /// The action with this exact name, if any.
+    /// Older names still accepted in config files.
+    private static let aliases: [String: Action] = ["toggle-layout": .cycleLayout]
+
+    /// The action with this exact name or alias, if any.
     public init?(name: String) {
-        guard let action = Self.all.first(where: { $0.name == name }) else { return nil }
+        guard let action = Self.aliases[name] ?? Self.all.first(where: { $0.name == name }) else { return nil }
         self = action
     }
 }

@@ -19,12 +19,14 @@ private let orientations: [Orientation] = [.landscape, .portrait]
         #expect(Tile(layout: .deck).layout == .deck)
     }
 
-    @Test func toggleLayoutFlipsToTheDeckAndBack() {
+    @Test func cycleLayoutGoesToMasterDeckThenDeckThenBack() {
         var tile = Tile()
-        tile.toggleLayout()
-        #expect(tile.layout == .deck)
-        tile.toggleLayout()
-        #expect(tile.layout == .masterStack)
+        var visited: [LayoutKind] = []
+        for _ in 0..<3 {
+            tile.cycleLayout()
+            visited.append(tile.layout)
+        }
+        #expect(visited == [.masterDeck, .deck, .masterStack])
     }
 }
 
@@ -96,7 +98,7 @@ private let orientations: [Orientation] = [.landscape, .portrait]
     @Test func switchingLayoutKeepsTheRecency() {
         var tile = tileOf([1, 2, 3])
         tile.focus(1)
-        tile.toggleLayout()
+        tile.setLayout(.deck)
         #expect(tile.recency == [1, 3, 2])
     }
 }
@@ -173,7 +175,7 @@ private let orientations: [Orientation] = [.landscape, .portrait]
     @Test func togglingBackRestoresMasterStackBehaviourWithTheOriginalOrder() {
         var tile = deckOf([1, 2, 3])
         tile.focus(2)
-        tile.toggleLayout()
+        tile.setLayout(.masterStack)
         tile.move(.down, .landscape)
         #expect(tile.windows == [1, 3, 2])
     }

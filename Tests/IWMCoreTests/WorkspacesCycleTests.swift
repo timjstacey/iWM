@@ -10,7 +10,7 @@ private func space(deck: Bool) -> Workspaces {
     var ws = workspaces()
     fill(&ws, a1, [3, 2, 1])
     guard deck else { return ws }
-    ws.toggleLayout(on: "A")
+    cycleToDeck(&ws, on: "A")
     return ws
 }
 
@@ -54,8 +54,8 @@ private func space(deck: Bool) -> Workspaces {
         var ws = twoDisplays()
         fill(&ws, a1, [3, 2, 1])
         fill(&ws, b7, [6, 5, 4])
-        ws.toggleLayout(on: "A")
-        ws.toggleLayout(on: "B")
+        cycleToDeck(&ws, on: "A")
+        cycleToDeck(&ws, on: "B")
         ws.focusPrevious(on: "A")
         ws.focusPrevious(on: "B")
         ws.endCycles()

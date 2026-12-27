@@ -26,9 +26,9 @@ private func table(_ name: String) throws -> TOMLTable {
         #expect(try table("deck").entries.map(\.key).sorted() == ["offset-x", "offset-y"])
     }
 
-    @Test func theExampleBindsModOneDToToggleLayout() throws {
+    @Test func theExampleBindsModOneDToCycleLayout() throws {
         let entry = try #require(try table("bindings").entries.first { $0.key == "mod1+d" })
-        #expect("\(entry.value)" == "string(\"toggle-layout\")")
+        #expect("\(entry.value)" == "string(\"cycle-layout\")")
     }
 
     @Test func theExampleLoadsToTheDeckDefaults() throws {
@@ -41,5 +41,24 @@ private func table(_ name: String) throws -> TOMLTable {
         }
         #expect(config.layout == .masterStack)
         #expect(config.deckOffset == .zero)
+    }
+
+    @Test func theExampleHasAMasterDeckTableWithItsDefaultOffsets() throws {
+        let entries = try table("master-deck").entries.map { "\($0.key)=\($0.value)" }
+        #expect(entries.sorted() == ["offset-x=integer(0)", "offset-y=integer(30)"])
+    }
+
+    @Test func theExampleSetsTheStackLimitAtTheRootToNever() throws {
+        let entry = try #require(try exampleDocument().root.first { $0.key == "stack-limit" })
+        #expect("\(entry.value)" == "integer(0)")
+    }
+
+    @Test(arguments: ["\"master-deck\"", "cycle-layout"])
+    func theExampleDocumentsTheNewNamesInItsComments(name: String) throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("config.example.toml"), encoding: .utf8)
+        let comments = text.split(separator: "\n").filter { $0.hasPrefix("#") }
+        #expect(comments.contains { $0.contains(name) })
     }
 }

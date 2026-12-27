@@ -18,7 +18,7 @@ private func deckSpace(_ viewport: Viewport = deckViewport) -> Workspaces {
     ws.setViewport(viewport, for: "A")
     ws.setActiveSpace(1, on: "A")
     fill(&ws, a1, [1, 2, 3])
-    ws.toggleLayout(on: "A")
+    cycleToDeck(&ws, on: "A")
     return ws
 }
 
@@ -27,7 +27,7 @@ private func deckAndMasterStack() -> Workspaces {
     var ws = twoDisplays()
     fill(&ws, a1, [1, 2, 3])
     fill(&ws, b7, [4, 5, 6])
-    ws.toggleLayout(on: "A")
+    cycleToDeck(&ws, on: "A")
     return ws
 }
 
@@ -72,25 +72,28 @@ private func deckAndMasterStack() -> Workspaces {
     }
 }
 
-@Suite struct WorkspacesToggleLayoutTests {
-    @Test func toggleSwitchesTheActiveTileToTheDeck() {
+@Suite struct WorkspacesCycleLayoutTests {
+    @Test func theFirstCycleSwitchesTheActiveTileToMasterDeck() {
         var ws = workspaces()
-        ws.toggleLayout(on: "A")
-        #expect(ws.tile(a1)?.layout == .deck)
+        ws.cycleLayout(on: "A")
+        #expect(ws.tile(a1)?.layout == .masterDeck)
     }
 
-    @Test func toggleTwiceIsMasterStackAgain() {
+    @Test func threeCyclesVisitMasterDeckTheDeckAndMasterStackAgain() {
         var ws = workspaces()
-        ws.toggleLayout(on: "A")
-        ws.toggleLayout(on: "A")
-        #expect(ws.tile(a1)?.layout == .masterStack)
+        var visited: [LayoutKind?] = []
+        for _ in 0..<3 {
+            ws.cycleLayout(on: "A")
+            visited.append(ws.tile(a1)?.layout)
+        }
+        #expect(visited == [.masterDeck, .deck, .masterStack])
     }
 
     @Test func otherSpacesOfTheDisplayStayAsTheyWere() {
         var ws = workspaces()
         ws.setActiveSpace(2, on: "A")
         ws.setActiveSpace(1, on: "A")
-        ws.toggleLayout(on: "A")
+        ws.cycleLayout(on: "A")
         #expect(ws.tile(a2)?.layout == .masterStack)
     }
 
@@ -102,7 +105,7 @@ private func deckAndMasterStack() -> Workspaces {
     @Test func aDisplayWithoutAnActiveSpaceIsANoOp() {
         var ws = workspaces()
         let before = ws
-        ws.toggleLayout(on: "Z")
+        ws.cycleLayout(on: "Z")
         #expect(ws == before)
     }
 
@@ -224,7 +227,7 @@ private func deckAndMasterStack() -> Workspaces {
         var ws = workspaces()
         ws.setActiveSpace(1, on: "A")
         fill(&ws, a1, [1])
-        ws.toggleLayout(on: "A")
+        cycleToDeck(&ws, on: "A")
         #expect(ws.removeClosed(1) == nil)
     }
 

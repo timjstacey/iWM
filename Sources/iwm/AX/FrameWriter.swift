@@ -194,6 +194,15 @@ private final class Newest: @unchecked Sendable {
         }
     }
 
+    /// Raises the window without making it main or activating its app, which puts a background
+    /// app's window directly behind the focused one (research/21-focus).
+    func raise(_ window: WindowElement, pid: Int32) {
+        appQueue(pid).queue.async {
+            let error = AXWindow.raise(window.element)
+            if error != .success { log("raise error pid \(pid): AXError \(error.rawValue)") }
+        }
+    }
+
     private static func checkFrontmost(_ pid: Int32) {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) {
             MainActor.assumeIsolated {

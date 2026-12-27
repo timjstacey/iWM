@@ -91,8 +91,12 @@ public struct Config: Equatable, Sendable {
     public var gap: CGFloat
     /// The layout of a Space iWM sees for the first time.
     public var layout: LayoutKind
-    /// Points each deck window behind the front one is shifted up and left.
+    /// Points each window of the full deck behind the front one is shifted up and left.
     public var deckOffset: CGSize
+    /// As `deckOffset`, for the deck of the master-deck layout.
+    public var masterDeckOffset: CGSize
+    /// The most stack windows before master-stack becomes master-deck; 0 is no limit.
+    public var stackLimit: Int
     /// Centre a window on its display when it first floats.
     public var centreFloating: Bool
     /// Neighbouring windows follow a shared edge while the user drags it.
@@ -109,7 +113,8 @@ public struct Config: Equatable, Sendable {
     public init(
         bindings: [Binding], resizeBindings: [Binding], borders: BorderTheme, gap: CGFloat,
         layout: LayoutKind = .masterStack, deckOffset: CGSize = .zero, centreFloating: Bool = true, liveResize: Bool = true, animation: AnimationConfig = AnimationConfig(), floatingApps: Set<String> = Admission.knownFloatingApps,
-        mod1: Modifiers = .meh, mod2: Modifiers = .hyper
+        mod1: Modifiers = .meh, mod2: Modifiers = .hyper,
+        masterDeckOffset: CGSize = CGSize(width: 0, height: 30), stackLimit: Int = 0
     ) {
         self.bindings = bindings
         self.resizeBindings = resizeBindings
@@ -117,6 +122,8 @@ public struct Config: Equatable, Sendable {
         self.gap = gap
         self.layout = layout
         self.deckOffset = deckOffset
+        self.masterDeckOffset = masterDeckOffset
+        self.stackLimit = stackLimit
         self.centreFloating = centreFloating
         self.liveResize = liveResize
         self.animation = animation
@@ -133,7 +140,7 @@ public struct Config: Equatable, Sendable {
             Binding(chord(KeyCode.k, mod1), .focus(.up)), Binding(chord(KeyCode.l, mod1), .focus(.right)),
             Binding(chord(KeyCode.h, mod2), .move(.left)), Binding(chord(KeyCode.j, mod2), .move(.down)),
             Binding(chord(KeyCode.k, mod2), .move(.up)), Binding(chord(KeyCode.l, mod2), .move(.right)),
-            Binding(chord(KeyCode.f, mod1), .toggleFullScreen), Binding(chord(KeyCode.d, mod1), .toggleLayout),
+            Binding(chord(KeyCode.f, mod1), .toggleFullScreen), Binding(chord(KeyCode.d, mod1), .cycleLayout),
             Binding(chord(KeyCode.t, mod1), .toggleFloat), Binding(chord(KeyCode.r, mod1), .toggleResizeMode),
             Binding(chord(KeyCode.n, mod1), .focusNext), Binding(chord(KeyCode.p, mod1), .focusPrevious),
             Binding(chord(KeyCode.n, mod2), .moveNext), Binding(chord(KeyCode.p, mod2), .movePrevious),
